@@ -13,7 +13,7 @@ use slint::platform::{PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::apps::AppState;
-use crate::drivers::ActivePanel;
+use crate::board;
 use crate::net::names;
 // #58 climate: the real `climate-model` crate (oracle-t9 CONFIRMED-CLEAN @5c0d04c;
 // stub swapped out). Provides ClimateState / ClimateEntity / HvacMode.
@@ -21,7 +21,7 @@ use climate_model;
 use crate::net::smol_mesh::PeerView;
 use crate::peripherals::rtc::DateTime;
 use crate::peripherals::touch::{SwipeDirection, TouchPoint};
-use crate::ui::slint_platform::{init_platform, TwoLineFlusher, HEIGHT, WIDTH};
+use crate::ui::slint_platform::{init_platform, STRIP_PX, HEIGHT, WIDTH};
 
 slint::include_modules!(); // WatchShell, PeerRow
 
@@ -38,17 +38,34 @@ const MONTHS: [&str; 12] = [
     "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
 ];
 
-/// Map the UI slider fraction (0.0..1.0) onto the CO5300 brightness range,
-/// with a floor so the slider can never black the panel out completely.
-const BRIGHTNESS_MIN: u8 = 0x10;
+/// Map the UI brightness fraction (0.0..1.0) onto the panel's raw range.
+///
+/// The floor is **board-owned** ([`board::BRIGHTNESS_FLOOR`]) and that is the whole
+/// point of this comment. It was a hardcoded `0x10` — correct for the C6, where
+/// brightness is a register value driven by a continuous slider and a floor stops a
+/// user blacking out the screen that carries the slider.
+///
+/// On the CYD it was the bug JP reported as "backlight off button does not turn off
+/// the backlight". That backlight is one GPIO: `St7789Display::set_brightness` reads
+/// 0 as off and EVERY other value as on. So a floor of `0x10` meant the toggle's
+/// 0.0 arrived as 16, and 16 is on — this function could not emit the single value
+/// that means off. Nothing downstream was broken; the range simply excluded the
+/// only useful point.
+///
+/// Which is why the floor is a board constant rather than a `#[cfg]` here: it is a
+/// property of *how the panel takes brightness*, and the boards already declare
+/// their own hardware. Per the house rule — predicate on a declared capability,
+/// never on a chip name.
+const BRIGHTNESS_MIN: u8 = board::BRIGHTNESS_FLOOR;
 pub fn brightness_raw(frac: f32) -> u8 {
     let frac = frac.clamp(0.0, 1.0);
     BRIGHTNESS_MIN + (frac * (0xFF - BRIGHTNESS_MIN) as f32) as u8
 }
 
 /// y-band of the brightness slider on the power page: horizontal swipes
-/// starting here are slider drags, not page switches.
-pub const SLIDER_BAND: core::ops::RangeInclusive<u16> = 330..=430;
+/// starting here are slider drags, not page switches. Board-owned (#cyd-c5) —
+/// the C6's band is entirely off a 240 px panel.
+pub const SLIDER_BAND: core::ops::RangeInclusive<u16> = board::ui::SLIDER_BAND;
 
 // ==================== THE GESTURE MAP (#29 / #31 / #32) ====================
 // Single source of truth for the edge-gesture shell. Zones are judged on
@@ -58,10 +75,11 @@ pub const SLIDER_BAND: core::ops::RangeInclusive<u16> = 330..=430;
 // own their gestures (they swallow nav swipes first), and framebuffer games
 // never route touch through this module at all.
 //
-//   Bottom edge (start_y ≥ EDGE_BOTTOM_Y, ~85% of the 502px panel):
+//   Bottom edge (start_y ≥ EDGE_BOTTOM_Y — board-owned; C6 427/502, CYD 204/240,
+//   both ~85%):
 //     swipe UP        → app launcher (#29), from ANY watchface page
 //     HOLD ≥ 500 ms   → app switcher (#31)
-//   Top edge (start_y ≤ EDGE_TOP_Y, ~15%):
+//   Top edge (start_y ≤ EDGE_TOP_Y — board-owned; C6 75 = 14.9%, CYD 44 = 18.3%):
 //     swipe DOWN      → notification shade (#32)
 //   Mid-screen: unchanged — Left/Right page the carousel, Up on the clock
 //     page still opens the launcher (the legacy affordance).
@@ -72,21 +90,81 @@ pub const SLIDER_BAND: core::ops::RangeInclusive<u16> = 330..=430;
 // the bottom zone by 4px and its exclusion is checked first — a drag that
 // close to the slider must never yank the launcher up.
 
-/// Bottom edge zone floor: `start_y >= EDGE_BOTTOM_Y` is an edge gesture
-/// (≈85% of the 502px panel height).
-pub const EDGE_BOTTOM_Y: u16 = 427;
+// Both edge bands are BOARD-OWNED. They were hardcoded to the C6's pixel values
+// (427 / 75) and shadowed `board::ui`, which nothing read — the fifth and sixth
+// instance of that shadowing bug in this file, after SWIPE_MIN_X/_Y and
+// HOLD_SLOP_PX. Four of this file's six board constants were already wired
+// (SLIDER_BAND, HUB_SLIDER_BAND, LAUNCHER_PAGE_SLOTS, SETTINGS_PAGE_COUNT), which
+// is what makes this a half-finished migration rather than a design choice.
+//
+// What the C6 numbers did on a 320x240 landscape panel:
+//   EDGE_BOTTOM_Y = 427  >=  240  ->  UNREACHABLE. Bottom-edge swipe-up
+//     (launcher) and hold-to-switcher were DEAD on this board — every gesture,
+//     the whole port. `board/cyd_c5.rs` predicted exactly this in writing
+//     ("not degraded, unreachable"), supplied 204, and was never read.
+//   EDGE_TOP_Y = 75  ->  the top 31.2 % of the panel was shade-open territory,
+//     which is why an accidental Down opened the shade constantly. The board's
+//     44 is 18.3 %.
 
-/// Top edge zone ceiling (#32): a swipe DOWN with `start_y <= EDGE_TOP_Y`
-/// (≈15%) pulls the notification shade over any watchface page.
-pub const EDGE_TOP_Y: u16 = 75;
+/// Bottom edge zone floor: `start_y >= EDGE_BOTTOM_Y` is an edge gesture.
+/// C6 427 (85 % of 502); CYD 204 (85 % of 240).
+pub const EDGE_BOTTOM_Y: u16 = board::ui::EDGE_BOTTOM_Y;
+
+/// Top edge zone ceiling (#32): a swipe DOWN with `start_y <= EDGE_TOP_Y` pulls
+/// the notification shade over any watchface page.
+/// C6 75 (14.9 %); CYD 44 (18.3 %).
+pub const EDGE_TOP_Y: u16 = board::ui::EDGE_TOP_Y;
 
 /// Bottom-edge HOLD (#31): a press that stays inside the edge zone for this
 /// long raises the app switcher.
 const HOLD_MS: u64 = 500;
-/// Finger drift that cancels a pending hold — past this it's swipe intent.
-/// Kept under the touch driver's 36px swipe threshold so a cancelled hold can
-/// still classify as the edge-swipe.
-const HOLD_SLOP_PX: u16 = 24;
+// Finger drift that cancels a pending hold — past this it's swipe intent.
+//
+// BOARD-OWNED. This was a file-local `24` that shadowed `board::HOLD_SLOP_PX`
+// on every board, and its rationale ("kept under the touch driver's 36px swipe
+// threshold") was C6 reasoning that nobody re-derived for a 320x240 landscape
+// panel. The CYD declares **18** precisely so it stays under the SMALLER of its
+// two per-axis swipe minimums (X 32 / Y **24**).
+//
+// ★ Why this had to land in the SAME change as the per-axis swipe wiring:
+// with the old local `24` and `SWIPE_MIN_Y` newly honoured at 24, hold-slop
+// would EQUAL the vertical swipe minimum. At dy = 24 exactly, `drift > 24` is
+// false so the hold stays ARMED while `abs_dy >= 24` simultaneously qualifies
+// the gesture as a vertical swipe — one gesture, both verdicts. Fixing the
+// swipe half alone would have created that; see esp32c6-watch#91.
+//
+// ★ DECISION (design question 2): the drift test below stays AXIS-BLIND
+// (`max(|dx|,|dy|)`) even though the swipe gate is now per-axis. One slop
+// strictly below `min(SWIPE_MIN_X, SWIPE_MIN_Y)` satisfies the invariant on
+// both axes, which is all the invariant asks. A per-axis slop would only buy
+// something if we wanted a LARGER horizontal slop than vertical, which nothing
+// has asked for and nothing has measured — and it would change hold behaviour
+// on the C6 as a side effect of a C5 fix. Deliberately not done.
+// C6: 24 < 36 ✓ (unchanged behaviour). C5: 18 < 24 ✓.
+use crate::board::ui::HOLD_SLOP_PX;
+
+// ===========================================================================
+// [SHELL-DBG] — DIAGNOSTIC, gated on `touch-telemetry`
+// ===========================================================================
+// Rides the SAME feature as the driver's [TOUCH-DBG] deliberately: the whole
+// point is to read the two streams against each other line by line. One
+// investigation, one switch. A separate flag would let them drift out of sync
+// in exactly the builds where correlating them matters.
+//
+// Why the shell needs its own eye: on image 9 the driver classifies almost every
+// swipe correctly (dom 32..183) and pages still don't turn — so the loss is
+// DOWNSTREAM of classification, in `handle_touch`'s early-return chain. Each
+// branch there consumes a gesture and returns silently, which is
+// indistinguishable from "the event never arrived".
+#[cfg(feature = "touch-telemetry")]
+macro_rules! shell_dbg {
+    ($($a:tt)*) => { esp_println::println!($($a)*) };
+}
+#[cfg(not(feature = "touch-telemetry"))]
+#[allow(unused_macros)]
+macro_rules! shell_dbg {
+    ($($a:tt)*) => {};
+}
 
 /// Switcher (#31) + shade (#32) card geometry — BOARD-OWNED (`board::ui`),
 /// because each board's overlay scene draws its own card stack: slot i spans
@@ -103,19 +181,35 @@ use crate::board::ui::{
     SWITCHER_CARD_H, SWITCHER_CARD_PITCH, SWITCHER_CARD_TOP,
 };
 
-/// Settings-hub section pages (ui/slint/settings.slint `titles` order).
-pub const SETTINGS_PAGE_COUNT: i32 = 6;
+/// Settings-hub section pages (the board scene's `titles` order). Board-owned
+/// (#cyd-c5): the CYD drops the SOUND page.
+///
+/// A mismatch here is in the VISIBLE-failure class — too high and you can page
+/// to a blank screen — which is why it is safe to change and the slot-inverse
+/// constants below are not.
+pub const SETTINGS_PAGE_COUNT: i32 = board::ui::SETTINGS_PAGE_COUNT;
 /// The DISPLAY page's index — the one hosting the hub's brightness slider.
+///
+/// Deliberately NOT board-owned. Its only consumer is the `HUB_SLIDER_BAND`
+/// check below, and on a board whose backlight is a toggle that band is retired
+/// to a never-matching range — so the whole condition is unreachable there and
+/// this constant needs no per-board value. Giving it one would imply the DISPLAY
+/// page's index matters on the CYD, which it does not.
 const HUB_PAGE_DISPLAY: i32 = 1;
-/// y-band of the Settings hub's brightness slider (settings.slint DISPLAY
-/// page: slider at absolute y 180..220). The band is that geometry PLUS
-/// deliberate finger slop — 10 px above, 20 px below (thumbs drift downward
-/// mid-drag) — so 170..=240 and "the slider is 180..220" are the same fact,
-/// not a disagreement; this sentence exists because a careful reader once
-/// flagged it as one. Board-specific: on a 240 px-tall panel this band's
-/// upper edge IS the panel edge and swallows every page swipe — the CYD gets
-/// its own values in its board::ui module, derived in its layout's notes.
-const HUB_SLIDER_BAND: core::ops::RangeInclusive<u16> = 170..=240;
+/// y-band of the Settings hub's brightness slider: swipes starting here are
+/// slider drags, not page flips / back-navigation.
+///
+/// The C6's band is the slider geometry (settings.slint DISPLAY page, absolute
+/// y 180..220) PLUS deliberate finger slop — 10 px above, 20 px below, because
+/// thumbs drift downward mid-drag. So `170..=240` and "the slider is 180..220"
+/// are the same fact rather than a disagreement; this sentence exists because a
+/// careful reader once flagged it as one.
+///
+/// Board-owned (#cyd-c5): on a 240 px-tall panel that band's upper edge IS the
+/// panel edge and would swallow every page swipe, so the CYD supplies its own —
+/// a deliberately empty range, since its backlight is a toggle with no drag to
+/// protect.
+const HUB_SLIDER_BAND: core::ops::RangeInclusive<u16> = board::ui::HUB_SLIDER_BAND;
 
 /// Wake gesture-hint choreography, in ms after [`ShellUi::hint_wake`] arms it.
 /// The strips are created invisible with the wake frame (so that frame stays
@@ -392,6 +486,12 @@ pub struct ShellUi {
     /// through `ping_pulse_stage` so steady phases set no properties.
     ping_pulse_armed_at: Option<embassy_time::Instant>,
     ping_pulse_stage: u8,
+    /// DIAGNOSTIC: when the last actual paint happened, so `[RENDER-DBG]` can
+    /// report `dt` in milliseconds instead of leaving us to multiply a frame
+    /// count by a guessed per-frame cost. A field rather than a static because
+    /// `render` already has `&mut self` and one owner beats a global.
+    #[cfg(feature = "touch-telemetry")]
+    rdbg_last_paint: Option<embassy_time::Instant>,
     /// Rust-side mirror of the last `set_story_playback(.., playing)` push.
     /// Exists so the ping pulse can refuse to arm during playback WITHOUT
     /// reading a UI property (the scene may be suspended). During playback
@@ -453,8 +553,8 @@ impl ShellUi {
             story_equipment,
             story_appearance,
             switcher_rows: heapless::Vec::new(),
-            line_buf: alloc::vec![Rgb565Pixel(0); WIDTH * 2],
-            scratch: alloc::vec![0u16; WIDTH * 2],
+            line_buf: alloc::vec![Rgb565Pixel(0); STRIP_PX],
+            scratch: alloc::vec![0u16; STRIP_PX],
             #[cfg(feature = "cast")]
             cast: None,
             touch_down: false,
@@ -473,6 +573,8 @@ impl ShellUi {
             hold_fired: false,
             ping_pulse_armed_at: None,
             ping_pulse_stage: 0,
+            #[cfg(feature = "touch-telemetry")]
+            rdbg_last_paint: None,
             story_playing: false,
         }
     }
@@ -544,6 +646,43 @@ impl ShellUi {
     /// exit recovers normally.
     ///
     /// Never ship `true`.
+    ///
+    /// # ⚠️ PSRAM BROKE THIS RUNBOOK — read before running the experiment
+    ///
+    /// Added 2026-08-27 with the `has-psram` registration, by the author of that
+    /// change. The steps above are no longer sufficient on a PSRAM board, and the
+    /// failure is silent: **the experiment will report a clean result it did not
+    /// measure.**
+    ///
+    /// `harvest_free` sweeps with `alloc::alloc::alloc` and budgets from
+    /// `HEAP.free()`. Both are capability-BLIND, and PSRAM is registered at region
+    /// 0, so on the CYD:
+    ///
+    /// * `budget` becomes ~8 MB instead of the ~40 KB the reserve was tuned for,
+    /// * every rung is served from PSRAM by first-fit, and
+    /// * the internal pools — where this corruption lives — are never touched.
+    ///
+    /// So `stop=nomem` vs `stop=budget` stops being a statement about the internal
+    /// free-list, and the "post-drop is `stop=nomem` with a large `left`" verdict
+    /// that confirms live corruption becomes **unreachable**. The corruption is
+    /// unaffected; only the detector is.
+    ///
+    /// To run this experiment on the CYD, the harvest must first be scoped to
+    /// internal memory: allocate via `alloc_caps(MemoryCapability::Internal)` and
+    /// compute `budget` from the internal regions' free (`RGN_MAIN` + `RGN_RECL`)
+    /// rather than `HEAP.free()`. Note that dropping `has-psram` instead is NOT a
+    /// workaround — it is carried inside the `board-cyd-c5` feature, and cargo
+    /// features are additive, so it cannot be subtracted from the command line.
+    ///
+    /// Why the gate did not block the PSRAM work anyway, stated with its condition
+    /// so the next reader can check whether it still holds: this flag is `false`,
+    /// so the panicking teardown is not armed in any shipped image, and the
+    /// launcher OOM path (`vrc.rs:155`, instantiating `LauncherOverlay` + 8
+    /// `AppIcon`s) never drops the scene tree. The corruption's only known trigger
+    /// is therefore unreachable in the images that OOM'd. That is a stronger basis
+    /// than "reported free was steady" — steadiness excludes a LEAK, and a freed
+    /// node aliasing an existing hole is not a leak; the totals can look perfect
+    /// while the list is damaged.
     const SCENE_DROP_ON_SUSPEND: bool = false;
 
     /// Recreate the scene after a game exits: fresh component, callbacks
@@ -612,10 +751,19 @@ impl ShellUi {
         // The game owns the input stream while it holds the framebuffer. The
         // scene is parked (still allocated) rather than dropped since #66, so
         // the parked flag — not `ui.is_none()` — is what gates touch routing.
+        // NOT in the original instrumentation list, and that is the point: a
+        // branch nobody thought to list is exactly where an invisible swallow
+        // hides. Both of these return before the swipe match is even reached.
         if self.suspended {
+            if swipe.is_some() {
+                shell_dbg!("[SHELL-DBG] {:?} SWALLOWED by suspended (game holds input)", swipe);
+            }
             return;
         }
         let Some(ui) = self.ui.as_ref() else {
+            if swipe.is_some() {
+                shell_dbg!("[SHELL-DBG] {:?} SWALLOWED by ui=None (scene not bound)", swipe);
+            }
             return;
         };
         if let Some(tp) = point {
@@ -661,6 +809,23 @@ impl ShellUi {
                     if self.hold_start.1 >= EDGE_BOTTOM_Y && shell_clean(ui) {
                         self.hold_fired = true;
                         self.req.open_switcher.set(true);
+                        // ★ PRIME SUSPECT for image 9's regression. Once this
+                        // latches, the concluding lift is swallowed below and the
+                        // swipe never reaches the page match — the driver still
+                        // logs a perfect [TOUCH-DBG] classification, so from the
+                        // driver's side nothing looks wrong.
+                        // Lowering TOUCH_PRESSURE_THRESHOLD to 100 made the light
+                        // ENTRY phase of a press visible, so `hold_armed_at` is now
+                        // armed earlier in the gesture than it was at 400 — more
+                        // dwell time before real travel accrues, i.e. more chances
+                        // to reach HOLD_MS with drift still under the slop.
+                        shell_dbg!(
+                            "[SHELL-DBG] HOLD FIRED start_y={} (>=EDGE {}) held>={}ms drift<={} -> switcher opens AND next lift is swallowed",
+                            self.hold_start.1,
+                            EDGE_BOTTOM_Y,
+                            HOLD_MS,
+                            HOLD_SLOP_PX
+                        );
                     }
                 }
             }
@@ -723,17 +888,35 @@ impl ShellUi {
 
         // A fired edge-hold consumed this whole touch (#31): the concluding
         // lift must not also classify as a tap/swipe against the switcher.
+        // ★ THE THIRD UNLISTED BRANCH — and the one a driver-side log can never
+        // see. It returns before the swipe match, so a perfectly classified
+        // gesture dies here silently.
         if self.hold_fired && point.is_none() {
+            shell_dbg!(
+                "[SHELL-DBG] {:?} SWALLOWED by hold_fired (edge-hold consumed this touch)",
+                swipe
+            );
             self.hold_fired = false;
             return;
         }
 
         if let Some(direction) = swipe {
+            // Entry line: everything below is a branch that can consume this.
+            // `start_y` matters because four branches key off it (EDGE_BOTTOM_Y,
+            // SLIDER_BAND, shade_slot, switcher_slot).
+            shell_dbg!(
+                "[SHELL-DBG] ENTER {:?} start_y={} page={} clean={}",
+                direction,
+                swipe_start_y,
+                ui.get_current_page(),
+                shell_clean(ui)
+            );
             // Ping receiver pulse (#35) first — it renders above everything
             // but AOD, so while it is up ANY swipe dismisses the greeting
             // (via the request cell: the loop owns the auto-dismiss clock).
             // The underlying screen's own gestures resume next touch.
             if ui.get_ping_pulse_open() {
+                shell_dbg!("[SHELL-DBG] SWALLOWED by ping_pulse");
                 self.req.ping_pulse_tap.set(true);
                 return;
             }
@@ -742,6 +925,11 @@ impl ShellUi {
             // swipes and Right closes it (Flag idiom; main.rs owns nothing
             // here — the underlying app_state/WiFi holds are untouched).
             if ui.get_power_menu_open() {
+                if direction == SwipeDirection::Right {
+                    shell_dbg!("[SHELL-DBG] CLOSED power_menu by Right");
+                } else {
+                    shell_dbg!("[SHELL-DBG] SWALLOWED by power_menu");
+                }
                 if direction == SwipeDirection::Right {
                     ui.set_power_menu_open(false);
                 }
@@ -754,6 +942,7 @@ impl ShellUi {
             // hub at view 0. Swipes starting on the DISPLAY page's brightness
             // slider are drags — excluded entirely.
             if ui.get_settings_open() {
+                shell_dbg!("[SHELL-DBG] SWALLOWED by settings");
                 if !hub_slider_drag(ui, swipe_start_y) {
                     match direction {
                         SwipeDirection::Right => {
@@ -786,6 +975,7 @@ impl ShellUi {
             // (Taps still reach the tiles via the pointer events above.)
             for o in OVERLAYS {
                 if (o.is_open)(ui) {
+                    shell_dbg!("[SHELL-DBG] SWALLOWED by overlay {:?}", o.state);
                     if direction == SwipeDirection::Right {
                         match o.close {
                             OverlayClose::Flag => (o.set_open)(ui, false),
@@ -799,6 +989,15 @@ impl ShellUi {
             // swipes. Left starting ON a card dismisses it (the slot IS the
             // ring index); Up ("push it back up") or Right closes.
             if ui.get_shade_open() {
+                // CLOSED vs SWALLOWED: a Right/Up here CLOSES the shade — the gesture
+                // was consumed WITH EFFECT and did what the user wanted. Logging it
+                // as "swallowed" asserted a loss that never happened and inflated
+                // every `grep -c SWALLOWED` by one per close.
+                if matches!(direction, SwipeDirection::Right | SwipeDirection::Up) {
+                    shell_dbg!("[SHELL-DBG] CLOSED shade by {:?}", direction);
+                } else {
+                    shell_dbg!("[SHELL-DBG] SWALLOWED by shade");
+                }
                 match direction {
                     SwipeDirection::Right | SwipeDirection::Up => ui.set_shade_open(false),
                     SwipeDirection::Left => {
@@ -823,6 +1022,11 @@ impl ShellUi {
             // the loop owns the session list and rebuilds the cards in place.
             // Right (the universal close) or Down ("push it back down") closes.
             if ui.get_switcher_open() {
+                if direction == SwipeDirection::Right {
+                    shell_dbg!("[SHELL-DBG] CLOSED switcher by Right");
+                } else {
+                    shell_dbg!("[SHELL-DBG] SWALLOWED by switcher");
+                }
                 match direction {
                     SwipeDirection::Right | SwipeDirection::Down => {
                         ui.set_switcher_open(false)
@@ -845,6 +1049,11 @@ impl ShellUi {
             // hard-cut full-frame render, replacing the 6-10fps Flickable
             // scroll that dirtied the whole viewport per frame.
             if ui.get_launcher_open() {
+                if direction == SwipeDirection::Right {
+                    shell_dbg!("[SHELL-DBG] CLOSED launcher by Right");
+                } else {
+                    shell_dbg!("[SHELL-DBG] SWALLOWED by launcher (page flip or no-op)");
+                }
                 match direction {
                     SwipeDirection::Right => ui.set_launcher_open(false),
                     SwipeDirection::Up => {
@@ -863,6 +1072,7 @@ impl ShellUi {
             let on_slider =
                 ui.get_current_page() == PAGE_POWER && SLIDER_BAND.contains(&swipe_start_y);
             if on_slider {
+                shell_dbg!("[SHELL-DBG] SWALLOWED by slider-band start_y={}", swipe_start_y);
                 return;
             }
             // "Seen it" latches: a nav gesture actually used retires its hint
@@ -872,14 +1082,18 @@ impl ShellUi {
                 SwipeDirection::Left => {
                     self.hint_seen_lr = true;
                     ui.set_hint_sides(false);
-                    ui.set_current_page((ui.get_current_page() + 1).rem_euclid(PAGE_COUNT))
+                    let old = ui.get_current_page();
+                    let new = (old + 1).rem_euclid(PAGE_COUNT);
+                    shell_dbg!("[SHELL-DBG] PAGED Left {} -> {}", old, new);
+                    ui.set_current_page(new)
                 }
                 SwipeDirection::Right => {
                     self.hint_seen_lr = true;
                     ui.set_hint_sides(false);
-                    ui.set_current_page(
-                        (ui.get_current_page() + PAGE_COUNT - 1).rem_euclid(PAGE_COUNT),
-                    )
+                    let old = ui.get_current_page();
+                    let new = (old + PAGE_COUNT - 1).rem_euclid(PAGE_COUNT);
+                    shell_dbg!("[SHELL-DBG] PAGED Right {} -> {}", old, new);
+                    ui.set_current_page(new)
                 }
                 // Launcher (#29): a bottom-EDGE swipe up opens it from ANY
                 // watchface page (the standard wearable gesture); a mid-screen
@@ -890,6 +1104,10 @@ impl ShellUi {
                 {
                     self.hint_seen_up = true;
                     ui.set_hint_up(false);
+                    // OPEN-ACTION. Printed nothing before, so the event that CAUSES
+                    // every later swallow was invisible while all its consequences
+                    // were labelled.
+                    shell_dbg!("[SHELL-DBG] OPENED launcher (edge Up start_y={})", swipe_start_y);
                     ui.set_launcher_open(true)
                 }
                 // Notification shade (#32): a top-edge swipe down pulls it
@@ -897,6 +1115,9 @@ impl ShellUi {
                 SwipeDirection::Down if swipe_start_y <= EDGE_TOP_Y => {
                     self.hint_seen_down = true;
                     ui.set_hint_down(false);
+                    // OPEN-ACTION — the 13th path, and the most important one to see:
+                    // opening the shade is what causes every subsequent swallow.
+                    shell_dbg!("[SHELL-DBG] OPENED shade (top-edge Down start_y={})", swipe_start_y);
                     self.req.open_shade.set(true);
                 }
                 _ => {}
@@ -1035,6 +1256,9 @@ impl ShellUi {
         }
         self.last_second = dt.seconds;
         let Some(ui) = self.ui.as_ref() else { return true; };
+        // MINUTE-granularity, written unconditionally: `time_text` is read by the
+        // chrome on every page, and both of these change at most once a minute, so
+        // they cannot be the source of a 1 Hz repaint.
         ui.set_time_text(slint::format!("{:02}:{:02}", dt.hours, dt.minutes));
         let weekday = WEEKDAYS[(dt.weekday % 7) as usize];
         let month = MONTHS[(dt.month.clamp(1, 12) - 1) as usize];
@@ -2231,7 +2455,7 @@ impl ShellUi {
         Some((cs.wled, &cs.store))
     }
 
-    pub fn render(&mut self, display: &mut ActivePanel) {
+    pub fn render(&mut self, display: &mut board::BoardDisplay) {
         // `suspended` = a game owns the panel (#66). Previously this was implied
         // by `ui.is_none()`; the scene now stays alive, so check it explicitly
         // or the shell would repaint over the game's framebuffer.
@@ -2244,31 +2468,22 @@ impl ShellUi {
         // Same clock for the ping receiver pulse (#35): breathe + auto-dismiss.
         self.tick_ping_pulse();
         slint::platform::update_timers_and_animations();
-        // PER-PAINT COST. `debug-console` builds only — a shipped build is
-        // byte-identical to before this change.
-        #[cfg(feature = "debug-console")]
+        #[cfg(feature = "touch-telemetry")]
+        {
+            use core::sync::atomic::Ordering::Relaxed;
+            crate::ui::slint_platform::RDBG_LINES.store(0, Relaxed);
+            crate::ui::slint_platform::RDBG_SPANS.store(0, Relaxed);
+        }
+        // ONE timer bracketing the whole draw_if_needed (both instrument builds).
+        // debug-console-only builds get the minimal line; touch-telemetry (a
+        // superset with lines/spans/dt) wins where both are on (board-cyd-c5). The
+        // _drew bit — captured, not discarded — separates "never dirty" from
+        // "dirty but zero-pixel walk" (the 1 Hz phantom, 9d203e9).
+        #[cfg(any(feature = "debug-console", feature = "touch-telemetry"))]
         let _render_t0 = embassy_time::Instant::now();
-        // ★ CAPTURE THE RETURN VALUE. This was discarded, and it is the single bit
-        // that separates "the scene was never marked dirty" from "the scene was
-        // dirty and the region came out EMPTY".
-        //
-        // That distinction is not academic. A repaint that walks the whole scene
-        // and emits zero pixels costs full scene-walk CPU for no visible result,
-        // and because it is a paint (`draw_if_needed` returns true) it is
-        // indistinguishable from a small real paint in every other instrument we
-        // have: `perf`'s `record_frame` fires per render CALL whether or not
-        // anything was painted, and `dt` measures the interval between paints
-        // rather than their cost. So a 1 Hz zero-pixel walk on the CYD survived
-        // four days of hand testing until this bit was printed — it was caused by
-        // per-second clock properties being written while the clock page was
-        // occluded, fixed in 9d203e9, and the same code path exists here.
-        //
-        // Discarding this return value was therefore a blindness on the shipped
-        // board, not merely a missing convenience: it is why that class of bug
-        // could not be A/B-tested on the C6 at all.
         let _drew = self.window.draw_if_needed(|renderer| {
             let mut flusher =
-                TwoLineFlusher::new(display, &mut self.line_buf, &mut self.scratch);
+                board::BoardFlusher::new(display, &mut self.line_buf, &mut self.scratch);
             // Cast tap (feature `cast`): hand the flusher a sink borrowing this
             // frame's cast store; it samples cell rows as it renders.
             #[cfg(feature = "cast")]
@@ -2285,32 +2500,32 @@ impl ShellUi {
             renderer.render_by_line(&mut flusher);
             flusher.flush_pending();
         });
-        // Emitted ONLY when a paint actually happened, which is deliberate: the
-        // LINE RATE IS THEN THE PAINT RATE, countable straight off a capture with
-        // no parsing. Placed before the `cast` block so the timing covers the
-        // render and flush and nothing else.
-        //
-        // `render=` brackets the whole `draw_if_needed` — scene walk, per-line
-        // render, SPI flush. It is the per-PAINT cost, and it is deliberately not
-        // called `frame_ms`: `perf`'s figure is per render CALL and the ArmTimer's
-        // is per LOOP BODY, three nested scopes that have already been conflated
-        // once. A timing field should name its own scope.
-        //
-        // ⚠️ HOW TO USE IT FOR ZERO-PIXEL WALKS, because the obvious probe gives a
-        // false negative. The test is: in a state where there should be NO
-        // legitimate paint, is `drew=true` still appearing? ~1/s means something is
-        // dirtying an occluded scene; ~0 means it is not. That inference REQUIRES a
-        // provably static state — a covered, non-animating page. An overlay that
-        // animates its own content (Settings paints ~3.3/s of its own) will swamp a
-        // 1 Hz walk and the reading proves nothing. Distinguishing a walk from a
-        // small REAL paint in the same interval would need per-paint line counts,
-        // which this board does not have: `RDBG_LINES` instruments the CYD's
-        // `SingleLineFlusher` only, and `TwoLineFlusher` here is uninstrumented.
-        // Picking a static state is what makes the cheap version sound.
-        #[cfg(feature = "debug-console")]
+        // ONE print site per paint. touch-telemetry = full line (lines/spans/dt,
+        // capture_analyze keys on it); debug-console-only = minimal. Canonical draw=
+        // (five preserved captures use it, immutable). Emitted ONLY on an actual
+        // paint, so line rate == paint rate.
+        #[cfg(feature = "touch-telemetry")]
+        if _drew {
+            use core::sync::atomic::Ordering::Relaxed;
+            let now = embassy_time::Instant::now();
+            let dt_ms = self
+                .rdbg_last_paint
+                .map(|t| (now - t).as_millis())
+                .unwrap_or(0);
+            self.rdbg_last_paint = Some(now);
+            crate::ui::slint_platform::RDBG_PAINTS.fetch_add(1, Relaxed);
+            esp_println::println!(
+                "[RENDER-DBG] draw=true lines={} spans={} dt={}ms render={}ms",
+                crate::ui::slint_platform::RDBG_LINES.load(Relaxed),
+                crate::ui::slint_platform::RDBG_SPANS.load(Relaxed),
+                dt_ms,
+                (embassy_time::Instant::now() - _render_t0).as_millis(),
+            );
+        }
+        #[cfg(all(feature = "debug-console", not(feature = "touch-telemetry")))]
         if _drew {
             esp_println::println!(
-                "[RENDER-DBG] drew=true render={}ms",
+                "[RENDER-DBG] draw=true render={}ms",
                 (embassy_time::Instant::now() - _render_t0).as_millis(),
             );
         }
@@ -2470,11 +2685,22 @@ fn build_scene(
     }
     {
         let r = req.clone();
-        ui.on_cpu_tap(move || r.cpu_cycle.set(true));
+        ui.on_cpu_tap(move || {
+            // CLICK PROOF. No Slint `clicked` callback has ever been observed to
+            // actuate on this board — taps ENTER clean but no control has a logged
+            // effect. This is the cheapest possible discriminator: one tap on the
+            // CPU chip either prints or it does not, and that separates "dispatch is
+            // broken" from "he is missing the hit box".
+            shell_dbg!("[SHELL-DBG] CLICK cpu_tap actuated");
+            r.cpu_cycle.set(true)
+        });
     }
     {
         let r = req.clone();
-        ui.on_gyro_tap(move || r.gyro_toggle.set(true));
+        ui.on_gyro_tap(move || {
+            shell_dbg!("[SHELL-DBG] CLICK gyro_tap actuated");
+            r.gyro_toggle.set(true)
+        });
     }
     {
         let r = req.clone();
@@ -2674,9 +2900,13 @@ fn build_scene(
     ui
 }
 
-/// Slots per launcher page — a fixed 3x3 grid. MUST match the `for slot in 9`
-/// grid + geometry in `ui/slint/launcher.slint`.
-const LAUNCHER_PAGE_SLOTS: usize = 9;
+/// Slots per launcher page. Board-owned (#cyd-c5): a 3x3 grid on the C6's
+/// portrait panel, 4x2 on the CYD's landscape one.
+///
+/// ⚠️ TWO-SIDED with the `for slot in N` grid + geometry in the board's launcher
+/// scene AND with the `page * slots + slot` indexing below. Change one half only
+/// and tapping app N launches app M — silently, with nothing to observe.
+const LAUNCHER_PAGE_SLOTS: usize = board::ui::LAUNCHER_PAGE_SLOTS;
 
 /// Build the PAGED launcher model from the app registry — the single source of
 /// truth for tile metadata. One page per section (display order: Audio, Games,

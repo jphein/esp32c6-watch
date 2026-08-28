@@ -54,10 +54,7 @@ use esp_hal::rtc_cntl::sleep::{GpioWakeupSource, TimerWakeupSource};
 use esp_hal::{
     clock::CpuClock,
     delay::Delay,
-    dma::DmaDescriptor,
-    gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull, WakeEvent},
-    i2c::master::{Config as I2cConfig, I2c},
-    rtc_cntl::{wakeup_cause, Rtc},
+    gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     spi::{
         master::{Config as SpiConfig, Spi},
         Mode as SpiMode,
@@ -65,7 +62,20 @@ use esp_hal::{
     time::Rate,
     timer::timg::TimerGroup,
 };
+// Capability-scoped imports (#cyd-c5). Kept as separate `use`s rather than one
+// list so each is gated by the same feature that gates its only consumer — an
+// ungated list here means every board-gated block leaves a warning behind, and
+// warnings that are expected are warnings nobody reads.
+#[cfg(feature = "has-audio-out")]
+use esp_hal::dma::DmaDescriptor;
+#[cfg(feature = "has-light-sleep")]
+use esp_hal::gpio::WakeEvent;
+#[cfg(any(feature = "has-pmu", feature = "board-esp32s3-cyd"))]
+use esp_hal::i2c::master::{Config as I2cConfig, I2c};
+#[cfg(feature = "has-light-sleep")]
+use esp_hal::rtc_cntl::{wakeup_cause, Rtc};
 use esp_println::println;
+#[cfg(feature = "has-ble")]
 use esp_radio::ble::controller::BleConnector;
 use static_cell::StaticCell;
 
@@ -76,13 +86,15 @@ use crate::apps::snake::SnakeGame;
 use crate::apps::tetris::TetrisGame;
 use crate::apps::world_snake::WorldSnakeApp;
 use crate::apps::{App, AppInput, AppResult, AppState, Sfx};
-use crate::drivers::ActivePanel;
+#[cfg(feature = "board-waveshare-c6")]
+use crate::drivers::co5300::Co5300Display;
 use crate::net::familiar::FamUi;
 use crate::net::smol_mesh::{MeshEvent, MESH_MAX_ROWS, PeerView, SmolMesh};
 use crate::net::voice_stt;
 #[cfg(feature = "tts")]
 use crate::net::voice_tts;
 use crate::drivers::framebuffer::Framebuffer;
+#[cfg(feature = "board-waveshare-c6")]
 use crate::drivers::qspi_bus::QspiBus;
 use crate::peripherals::audio::Es8311;
 use crate::peripherals::audio_out;
@@ -97,7 +109,9 @@ use crate::peripherals::power::Axp2101Power;
 use crate::peripherals::power::PowerKey;
 use crate::peripherals::power_stats::{DisplayState, PowerStats, WifiMode};
 use crate::peripherals::rtc::{DateTime, Pcf85063aRtc};
-use crate::peripherals::touch::{Ft3168Touch, SwipeDirection};
+#[cfg(feature = "has-cap-touch")]
+use crate::peripherals::touch::Ft3168Touch;
+use crate::peripherals::touch::SwipeDirection;
 use crate::ui::slint_shell::{self, ShellUi};
 
 extern crate alloc;
@@ -379,27 +393,93 @@ fn rtc_sleep_cal_init(delay: &Delay) -> bool {
 }
 
 /// Convert a Unix timestamp to Pacific local time and write it to the RTC.
-fn set_rtc_from_unix(
-    rtc: &mut crate::peripherals::rtc::Pcf85063aRtc<impl embedded_hal::i2c::I2c>,
-    unix_secs: u32,
-) -> (u8, u8, u8) {
+/// Unix seconds → local civil `DateTime`. Pure; no chip involved.
+///
+/// Extracted from `set_rtc_from_unix`, which computed exactly this and then threw
+/// it at the RTC and re-read it back. On a board with no RTC that round trip
+/// discards the answer it already had — see `SoftClock`.
+fn unix_to_datetime(unix_secs: u32) -> crate::peripherals::rtc::DateTime {
     let utc_days = (unix_secs / 86400) as i32;
     let local_secs = unix_secs as i64 + us_pacific_offset_secs(utc_days);
     let time_of_day = (local_secs.rem_euclid(86400)) as u32;
-    let hours = (time_of_day / 3600) as u8;
-    let minutes = ((time_of_day % 3600) / 60) as u8;
-    let seconds = (time_of_day % 60) as u8;
     let (year, month, day) = days_to_date(local_secs.div_euclid(86400) as i32);
-    let dt = crate::peripherals::rtc::DateTime::new(
+    crate::peripherals::rtc::DateTime::new(
         (year - 2000) as u8,
         month as u8,
         day as u8,
-        hours,
-        minutes,
-        seconds,
-    );
-    let _ = rtc.set_time(&dt);
-    (hours, minutes, seconds)
+        (time_of_day / 3600) as u8,
+        ((time_of_day % 3600) / 60) as u8,
+        (time_of_day % 60) as u8,
+    )
+}
+
+/// A clock for boards with no clock.
+///
+/// ★ WHY THIS EXISTS. The C5 has NO RTC — every I2C device on it is
+/// `board::fake_i2c::FakeI2c`, which errors on every transaction by design. So
+/// `rtc.set_time()` fails silently (`let _ =`) and `rtc.get_time()` fails always.
+/// Mesh time adoption worked perfectly — SIX adoptions in one boot, from id162 and
+/// id8 — and the clock face stayed blank, because the adopted value was written to
+/// a chip that does not exist and then read back from it.
+///
+/// A FALLBACK rather than a `#[cfg]`, deliberately. Gating on a `has-rtc`
+/// capability would work, but a fallback is strictly better: it needs no new
+/// feature, it is correct on both boards without divergence, and it upgrades the
+/// C6 too — an RTC that fails at runtime there currently yields a blank clock and
+/// a frozen AOD, and now yields a watch that keeps time. The hardware chip retains
+/// authority wherever it answers.
+///
+/// RAM-only, so a reboot loses it. That is the correct behaviour per board with no
+/// code difference: the C6's chip persists across resets, and the C5 re-adopts
+/// from the mesh within a beat.
+struct SoftClock {
+    unix_at_stamp: u32,
+    stamp: Instant,
+}
+
+impl SoftClock {
+    fn set(unix_secs: u32) -> Self {
+        Self { unix_at_stamp: unix_secs, stamp: Instant::now() }
+    }
+    /// Current civil time, advanced by the monotonic clock since the stamp.
+    fn now(&self) -> crate::peripherals::rtc::DateTime {
+        let elapsed = (Instant::now() - self.stamp).as_secs() as u32;
+        unix_to_datetime(self.unix_at_stamp.saturating_add(elapsed))
+    }
+}
+
+/// Read the clock: hardware first, software fallback.
+///
+/// One place, so a board without a chip cannot be blank in one call site and fine
+/// in another — the four original `if let Ok(dt) = rtc.get_time()` sites each had
+/// their own silent failure.
+fn read_clock(
+    rtc: &mut crate::peripherals::rtc::Pcf85063aRtc<impl embedded_hal::i2c::I2c>,
+    soft: &Option<SoftClock>,
+) -> Option<crate::peripherals::rtc::DateTime> {
+    match rtc.get_time() {
+        Ok(dt) => Some(dt),
+        Err(_) => soft.as_ref().map(|s| s.now()),
+    }
+}
+
+/// Store `unix_secs` into the RTC. Returns the computed `DateTime` and **whether
+/// the chip actually took it**.
+///
+/// ⚠️ THE OLD VERSION'S LOG LIED, and it cost real hours. It printed the h:m:s it
+/// had COMPUTED — "[MESH] RTC set from mesh (id162): 14:21:54" — regardless of
+/// whether `set_time` succeeded, because the result was discarded with `let _ =`.
+/// So the capture reported six successful adoptions on a board that cannot store
+/// time, and the blank clock looked like an adoption failure rather than a storage
+/// one. A message that describes INTENT rather than OUTCOME, which is the same
+/// defect shape as every other one in this port.
+fn set_rtc_from_unix(
+    rtc: &mut crate::peripherals::rtc::Pcf85063aRtc<impl embedded_hal::i2c::I2c>,
+    unix_secs: u32,
+) -> (crate::peripherals::rtc::DateTime, bool) {
+    let dt = unix_to_datetime(unix_secs);
+    let stored = rtc.set_time(&dt).is_ok();
+    (dt, stored)
 }
 
 /// Page label for the WATCH telemetry `scr` field, keyed by the Slint shell's
@@ -623,9 +703,21 @@ fn largest_free_block() -> (usize, usize) {
     // rung cannot distinguish "main can serve 512 B" from "main can serve nothing",
     // and the allocation that actually killed a watch was **16 B** — the Slint
     // dep-node push at `i-slint-core/properties.rs:63`. With a 16 B floor, a beat
-    // reporting `maxblk_main=16` (or worse, a global 16) is a PRE-MORTEM: the heap
-    // is one small allocation from the panic, visible on beat cadence, with no
-    // crash required to learn it.
+    // reporting a **global** 16 is a PRE-MORTEM: the heap is one small allocation
+    // from the panic, visible on beat cadence, with no crash required to learn it.
+    //
+    // ⚠️ READ `maxblk_main` CAREFULLY — only the GLOBAL figure is diagnostic. The
+    // main pool is DELIBERATELY consumed at init (Slint scene + statics) and the
+    // reclaimed pool (region 1) is the designed runtime arena, so `maxblk_main=0`
+    // with `main=` at a few dozen bytes is the EXPECTED steady state, not a
+    // warning. That field is pinned at 0 for the life of the process and can never
+    // report a healthy value, so a fatal reading of it is always a false alarm.
+    //
+    // This sentence exists because the earlier wording named `maxblk_main=16` as a
+    // pre-mortem signature in its own right, and that cost a real escalation:
+    // `maxblk_main=0` was read off 2,807 consecutive beats and reported as heap
+    // exhaustion (2026-08-26). The number was correct; the severity was not. A
+    // field that cannot be healthy must not be documented as if it could.
     const SIZES: [usize; 14] = [
         32768, 16384, 8192, 6144, 4096, 3584, 2048, 1024, 512, 256, 128, 64, 32, 16,
     ];
@@ -745,6 +837,21 @@ struct Harvest {
 /// `net_task`, and the WiFi blob through esp-alloc's `compat` `malloc`. `reserve`
 /// is their headroom. Do not shrink it, and do not enable this feature on a
 /// shipped build.
+///
+/// **⚠️ CAPABILITY-BLIND — this sweep no longer measures what it was written to
+/// measure on a `has-psram` board.** It allocates through `alloc::alloc::alloc`
+/// and budgets from `HEAP.free()`, neither of which carries a capability, and
+/// PSRAM registers at region 0. So `budget` becomes ~8 MB rather than the ~40 KB
+/// the `reserve` was tuned against, every rung is served from external RAM by
+/// first-fit, and the internal pools are never reached. The `stop=nomem` /
+/// `stop=budget` distinction — "the whole measurement", per the comment below —
+/// silently becomes a fact about PSRAM.
+///
+/// Fix before next use: allocate via `alloc_caps(MemoryCapability::Internal)` and
+/// derive `budget` from `RGN_MAIN` + `RGN_RECL` free rather than the global total.
+/// Deliberately NOT done in the image that introduced the region — this path is
+/// feature-gated off, and one variable moves per image. Full runbook context at
+/// `slint_shell::WatchShell::SCENE_DROP_ON_SUSPEND`.
 #[cfg(feature = "heap-forensics")]
 fn harvest_free(reserve: usize) -> Harvest {
     // Ladder bottom is 16 B so every harvested block can hold the 8-byte link.
@@ -965,6 +1072,7 @@ const CFG_MAX_DEFER_S: u64 = 30;
 /// host the FIRST time BLE intent appears (persisted ble_on at boot, or the
 /// watchface toggle). Idempotent via the BT Option — a second call is a no-op.
 /// Costs ~24-29.5 KB of heap ONLY when the user actually wants BLE.
+#[cfg(feature = "has-ble")]
 fn ble_bring_up(
     bt_slot: &mut Option<esp_hal::peripherals::BT<'static>>,
     spawner: &Spawner,
@@ -984,12 +1092,94 @@ fn ble_bring_up(
     );
 }
 
+/// No BLE stack on this board (no `has-ble`): the persisted-intent restore path
+/// still names this, but with `ble_on` pinned false the call is dead. The stub
+/// keeps that call site compiling without dragging in the controller type.
+#[cfg(not(feature = "has-ble"))]
+fn ble_bring_up(
+    _bt_slot: &mut Option<esp_hal::peripherals::BT<'static>>,
+    _spawner: &Spawner,
+) {
+}
+
+/// A DELIBERATE reset: mark it as such for the rollback gate, then reset.
+///
+/// The distinction is load-bearing. `armed_reset` alone cannot make it, and
+/// `panic_reboot.rs` cannot make it either — that file is `include!`d into
+/// `slint-demo`, which declares no `net` module, so a call to the gate from there
+/// would fail to compile in the other binary. Hence the wrapper lives here, and
+/// every intentional reset in this file goes through it.
+///
+/// Why it matters: without the marker, any reboot inside the 10 s health window
+/// (CFG remote reboot, power-page reboot, OTA reboot-queued) leaves otadata at
+/// `PendingVerify`, and the next boot cannot tell that from a crash — so the gate
+/// would roll back a perfectly good image. `custom_halt` deliberately does NOT mark
+/// intentional: a panic IS the failure the gate exists to catch.
+fn deliberate_reset(reason: &str) -> ! {
+    net::ota_rollback::mark_intentional_reset();
+    armed_reset(reason)
+}
+
 #[esp_rtos::main]
 async fn main(_spawner: Spawner) -> ! {
     esp_println::logger::init_logger_from_env();
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
+
+    // =====================================================================
+    // EXTERNAL PSRAM — REGISTERED BEFORE BOTH INTERNAL POOLS, DELIBERATELY.
+    // =====================================================================
+    // The ordering IS the fix, so it is worth saying why rather than trusting
+    // "the S3 does it this way".
+    //
+    // `EspHeap::alloc` (the plain global allocator, esp-alloc-0.10.0
+    // src/lib.rs:703) requests `EnumSet::empty()` — NO capability — and the
+    // region filter at :542 is `region.capabilities.is_superset(requested)`.
+    // The empty set is a subset of every set, so an ordinary Rust allocation
+    // matches EVERY region and takes the FIRST that fits. Registering PSRAM at
+    // index 0 therefore sends all ordinary allocation here: the Slint scene, the
+    // launcher's snapshots, every Box and Vec in the UI.
+    //
+    // esp-radio is the mirror image. It allocates WITH `Internal`, and
+    // `External.is_superset(Internal)` is FALSE, so the radio structurally
+    // CANNOT be served from PSRAM — it skips index 0 and lands in the pools
+    // below. That asymmetry is the whole mechanism: the internal 112 KB + 64 KB
+    // stop being contended general-purpose memory and become a near-private
+    // arena for the WiFi blob, while the UI moves out to external RAM. It is
+    // enforced by the capability types, not by discipline.
+    //
+    // Which is also why the pool sizes are UNTOUCHED here. The main pool is a
+    // static array whose size sets `_bss_end` and therefore the stack ceiling
+    // (see the coupling note on the `heap_allocator!` call below); PSRAM changes
+    // what COMPETES for those pools, not how big they may safely be. Two
+    // independent variables, and image 11 moves exactly one.
+    //
+    // DMA AND PSRAM — a claim in this tree was wrong, so here is the measurement.
+    // The comment at the `dma_buffers!` call said C5 DMA "cannot reach PSRAM under
+    // esp-hal 1.1.x". It can. `dma_can_access_psram` is a build-script cfg, and in
+    // the version this crate actually RESOLVES to — esp-metadata-generated 0.4.0,
+    // per Cargo.lock, not the 0.5.0 also present in the registry — it is emitted
+    // inside the `esp32c5` block (_build_script_utils.rs:1837, between the
+    // "esp32c5" marker at :1696 and "esp32c6" at :2298). The chips that get it are
+    // esp32c5, esp32s2, esp32s3; the C6 block has none, which is why the claim
+    // sounded right on this codebase's home board. Under that cfg the
+    // `UnsupportedMemoryRegion` error is raised per CHANNEL
+    // (`dma/mod.rs:2087`, `!tx_impl.can_access_psram()`), not per chip.
+    //
+    // None of which this image relies on, and that is the point worth keeping: the
+    // display path never hands heap memory to DMA at all. The transfer buffers are
+    // static (`dma_buffers!`), and `SharedSpiBus::stream_pixels` copies every pixel
+    // into the static `stage` before writing, so the renderer's `line_buf`/`scratch`
+    // Vecs are memcpy SOURCES only. So PSRAM is safe here on a proven property
+    // rather than on a chip-capability claim — which is the safer of the two to
+    // rest on, given one of them was already folklore.
+    //
+    // That safety was also bought by accident: the raw `&[u8]` pass-through deleted
+    // at drivers/spi_bus.rs:342 was removed for byte-order ENCAPSULATION, and it is
+    // the same edit that stopped a renderer buffer reaching the DMA engine
+    // directly. Anyone restoring that fast path for its ~5% is also taking on the
+    // PSRAM-reachability question this firmware currently gets to ignore.
 
     // Heap / stack layout (esp32c6 memory.x). The RAM region is
     // 0x40800000..0x4086E610 (~441.5KB); the stack grows DOWN from 0x4086E610
@@ -1098,7 +1288,7 @@ async fn main(_spawner: Spawner) -> ! {
     // moves the freed 64 KB into the stack region: 8,960 + 65,536 = ~74.5 KB,
     // in the band the C6 boots from. Still a placeholder; still measure.
     #[cfg(all(not(feature = "board-waveshare-c6"), not(feature = "board-esp32s3-cyd")))]
-        esp_alloc::heap_allocator!(size: 96 * 1024);
+        esp_alloc::heap_allocator!(size: 112 * 1024);
     // ESP32-S3 CYD: internal SRAM CANNOT host the full ui/cyd scene + services
     // (hardware-proven, s3-cyd 2026-08-25: the scene exhausts a 96 KB internal
     // pool mid-render → `allocation of 96 bytes failed` → reboot loop → the
@@ -1148,6 +1338,52 @@ async fn main(_spawner: Spawner) -> ! {
     // fallback that decides whether a 4 KB renderer request panics (#75).
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
 
+    // === FLASH + ROLLBACK GATE — MOVED HERE DELIBERATELY ===================
+    // Was ~750 lines further down, after the display, touch, console and the
+    // WS2812 probe. Every one of those was a window in which a panic reached the
+    // reset WITHOUT the gate having consumed the one try — so otadata stayed
+    // `New` and the board looped forever. Bench-proven, not theorised: the
+    // prologue-panic discriminator produced 6+ identical
+    // `panic -> rst:0x3 -> rst:0x10` cycles with ZERO [ROLLBACK] lines.
+    //
+    // Placed immediately after the heap/PSRAM block because the gate needs the
+    // allocator (it reads the partition table into a Vec) and nothing else. The
+    // residual window is now clock config + heap + PSRAM only — small, and
+    // mostly infallible.
+    //
+    // ⚠️ A panic inside that residual window still cannot be remembered: the gate
+    // never ran, so hole 4 records nothing and the retained announce must be
+    // cleared by hand. The gate cannot remember what it never saw.
+    // ======================================================================
+    let mut flash = esp_storage::FlashStorage::new(peripherals.FLASH);
+
+    // === ROLLBACK GATE — this board's bootloader has none (acceptance 5.9) =====
+    // The on-flash second stage is built without BOOTLOADER_APP_ROLLBACK_ENABLE, so
+    // it boots whatever otadata REQUESTS and ignores the state field. A bad image
+    // therefore loops forever unless the app rolls itself back. See
+    // net/ota_rollback.rs for the state machine and why the retained block is
+    // checksummed.
+    //
+    // ⚠️ KEEP THIS EARLY. Everything that runs BEFORE the gate is a window in which
+    // a panic reaches the reset without the one try having been consumed — otadata
+    // stays `New`, the gate never fires, and the board loops forever. That is not a
+    // theory: the prologue-panic discriminator produced 6+ identical
+    // `panic -> rst:0x3 -> rst:0x10` cycles with ZERO [ROLLBACK] lines when the gate
+    // sat after the display.
+    //
+    // Only the heap/PSRAM block may precede it, because the gate needs the allocator
+    // (it reads the partition table into a Vec). **Do not move display, touch,
+    // console or probe init above this point** — each one would silently re-open the
+    // window, and nothing in the type system will stop you.
+    match net::ota_rollback::gate(&mut flash) {
+        net::ota_rollback::Outcome::RolledBack => {
+            // NOT `deliberate_reset`: a rollback is not the user choosing to
+            // reboot, and marking it intentional would excuse the next failure.
+            // The gate has already recorded what it needs to survive this reset.
+            armed_reset("rollback gate flipped boot slot")
+        }
+        other => println!("[ROLLBACK] gate: {other:?}"),
+    }
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     let sw_interrupt =
@@ -1225,7 +1461,10 @@ async fn main(_spawner: Spawner) -> ! {
         );
     }
 
-    println!("=== smol watch v2 (C6 AMOLED, Embassy) ===");
+    // Board-owned: the banner is the FIRST line of every boot log, so a stale
+    // one mislabels every capture filed against it. It read "C6 AMOLED" on the
+    // CYD until #cyd-c5.
+    println!("=== smol watch v2 ({}, Embassy) ===", board::BANNER);
     let delay = Delay::new();
 
     // Speaker amp enable. CRITICAL: keep the amp RELEASED before the ES8311 is
@@ -1240,10 +1479,12 @@ async fn main(_spawner: Spawner) -> ! {
     // SC8002B is active-LOW on GPIO1, so its released boot level is Level::High.
     // service_amp's `amp_drive` mirrors `board::AMP_ACTIVE_LOW` for both edges.
     // Gating the pin here also frees GPIO6 on the S3 (it is I2S_DIN there).
-    #[cfg(feature = "board-esp32s3-cyd")]
+    #[cfg(all(feature = "has-audio-out", feature = "board-esp32s3-cyd"))]
     let mut amp_en = Output::new(peripherals.GPIO1, Level::High, OutputConfig::default());
-    #[cfg(not(feature = "board-esp32s3-cyd"))]
+    #[cfg(all(feature = "has-audio-out", not(feature = "board-esp32s3-cyd")))]
     let mut amp_en = Output::new(peripherals.GPIO6, Level::Low, OutputConfig::default());
+    #[cfg(not(feature = "has-audio-out"))]
+    let mut amp_en = audio_out::NullAmp;
 
     // === I2C bus ===
     // C6: AXP2101 + FT3168 + PCF85063 + QMI8658 on SDA8/SCL7 at 400 kHz.
@@ -1251,6 +1492,8 @@ async fn main(_spawner: Spawner) -> ! {
     // facts' ESPHome-proven rate). C5: compiles the C6 pin arm — its I2C
     // talks to nothing (fake-bus story, morpheus's lane owns the real one).
     #[cfg(not(feature = "board-esp32s3-cyd"))]
+    // === I2C bus (AXP2101 + FT3168 + PCF85063 + QMI8658) ===
+    #[cfg(feature = "board-waveshare-c6")]
     let i2c = I2c::new(
         peripherals.I2C0,
         I2cConfig::default().with_frequency(Rate::from_khz(board::I2C_FREQ_HZ / 1000)),
@@ -1266,6 +1509,12 @@ async fn main(_spawner: Spawner) -> ! {
     .expect("I2C failed")
     .with_sda(peripherals.GPIO16)
     .with_scl(peripherals.GPIO15);
+    // None of the six I2C devices exist on the CYD, and the pins this bus would
+    // need are not free (GPIO7 is the panel's MOSI). `FakeI2c` errors on every
+    // transaction, which is what keeps the battery cascade from firing — read
+    // `board::fake_i2c`'s header before changing it to succeed.
+    #[cfg(feature = "board-cyd-c5")]
+    let i2c = crate::board::fake_i2c::FakeI2c;
     let i2c_ref = RefCell::new(i2c);
 
     // === Power (read-mostly: rails left as the bootloader configured them) ===
@@ -1273,19 +1522,16 @@ async fn main(_spawner: Spawner) -> ! {
     let _ = power.enable_adc();
     println!("[POWER] OK");
 
-    // === Display: CO5300 over QSPI DMA at 80MHz ===
-    let spi_config = SpiConfig::default()
-        .with_frequency(Rate::from_mhz(80))
-        .with_mode(SpiMode::_0);
-    // Raw SpiDma (no SpiDmaBus wrapper): QspiBus owns a single TX DmaTxBuf and
-    // drives non-blocking DMA flushes itself (see drivers/qspi_bus.rs). No RX
-    // buffer is needed — the panel is write-only.
-    #[cfg(any(feature = "board-waveshare-c6", feature = "board-cyd-c5"))]
+    // === Display ===
+    // === C6: CO5300 over QSPI DMA at 80 MHz ===
+    #[cfg(feature = "board-waveshare-c6")]
     let mut display = {
-        use crate::drivers::co5300::Co5300Display;
-        // The C5 arm still constructs the C6's QSPI driver LINK-ONLY (its
-        // glass runs morpheus's st7789 from feat/cyd-c5-gating; the merge
-        // replaces this arm). The pins below are the C6's.
+        let spi_config = SpiConfig::default()
+            .with_frequency(Rate::from_mhz(80))
+            .with_mode(SpiMode::_0);
+        // Raw SpiDma (no SpiDmaBus wrapper): QspiBus owns a single TX DmaTxBuf and
+        // drives non-blocking DMA flushes itself (see drivers/qspi_bus.rs). No RX
+        // buffer is needed — the panel is write-only.
         let spi = Spi::new(peripherals.SPI2, spi_config)
             .expect("SPI failed")
             .with_sck(peripherals.GPIO0)
@@ -1298,12 +1544,8 @@ async fn main(_spawner: Spawner) -> ! {
         let reset = Output::new(peripherals.GPIO11, Level::High, OutputConfig::default());
         Co5300Display::new(QspiBus::new(spi, cs), reset)
     };
-    // The S3 CYD: ILI9341V over plain SPI + DC, morpheus's SharedSpiBus
-    // shape (his C5 block is the template — buffers must stay OFF any PSRAM
-    // allocator, DMA cannot reach PSRAM). Pins from board_es3c28p.rs via
-    // src/board/esp32s3_cyd.rs: SCK 12, MOSI 11, MISO 13, CS 10, DC 46,
-    // backlight 45. Touch is I2C on this board, so the bus's touch/sd CS
-    // lanes are None.
+
+    // === S3 CYD: ILI9341 over 4-wire SPI DMA ===
     #[cfg(feature = "board-esp32s3-cyd")]
     let mut display = {
         use crate::drivers::ili9341::Ili9341Display;
@@ -1367,8 +1609,102 @@ async fn main(_spawner: Spawner) -> ! {
 
         Ili9341Display::new(SharedSpiBus::new(spi, dc, lcd_cs, None, None), backlight)
     };
+
+    // === CYD-C5: ST7789 over classic 4-wire SPI, SHARED with the XPT2046 ===
+    // Three things here have no C6 counterpart and all three are load-bearing:
+    //
+    //  1. `sd_cs` (GPIO10) is claimed and parked HIGH. The SD slot sits on this
+    //     same bus; a floating SD CS makes the card answer every clock edge a
+    //     display transaction generates. Claiming the pin here also makes it
+    //     impossible for another part of the firmware to take GPIO10 by accident.
+    //  2. `reset` is `None` — this board has NO display reset GPIO (the panel's
+    //     RESET is tied to the SoC's), so the driver issues SWRESET + 150 ms.
+    //     Do NOT pass GPIO0; see `board::cyd_c5`'s footgun note.
+    //  3. The backlight (GPIO25) goes INTO the driver, which is what lets all 12
+    //     `display.set_brightness(..)` sites below compile unchanged.
+    #[cfg(feature = "board-cyd-c5")]
+    let mut display = {
+        use crate::drivers::spi_bus::{SharedSpiBus, STAGE_BYTES};
+        use crate::drivers::st7789::St7789Display;
+        use esp_hal::dma::{DmaRxBuf, DmaTxBuf};
+
+        let dc = Output::new(peripherals.GPIO24, Level::High, OutputConfig::default());
+        let lcd_cs = Output::new(peripherals.GPIO23, Level::High, OutputConfig::default());
+        let touch_cs = Output::new(peripherals.GPIO1, Level::High, OutputConfig::default());
+        let sd_cs = Output::new(peripherals.GPIO10, Level::High, OutputConfig::default());
+        let backlight = Output::new(peripherals.GPIO25, Level::High, OutputConfig::default());
+
+        // RX only has to hold a 3-byte XPT2046 answer; TX holds one full strip.
+        //
+        // These are the buffers the DMA engine actually reads. `dma_buffers!`
+        // places them in STATIC internal memory, which is what keeps them clear of
+        // the external region image 11 registers — the placement does the work
+        // here, not a rule anyone has to remember.
+        //
+        // CORRECTED 2026-08-27: this comment previously said DMA "cannot reach
+        // PSRAM on the C5 under esp-hal 1.1.x". That is false. `dma_can_access_psram`
+        // IS emitted for esp32c5 by the version actually resolved
+        // (esp-metadata-generated 0.4.0, _build_script_utils.rs:1837 inside the
+        // "esp32c5" block at :1696..:2298 — esp32c5/s2/s3 get it, the C6 does not,
+        // which is presumably how the claim survived on this codebase's home
+        // board). Under that cfg `UnsupportedMemoryRegion` is a per-CHANNEL
+        // verdict (`dma/mod.rs:2087`), not a chip-wide prohibition, and RX carries
+        // a 16/32/64 B alignment requirement that TX does not. Nothing here
+        // depends on the answer — see the PSRAM block at the top of `main()` —
+        // but a wrong "cannot" would deter a future optimisation on false grounds,
+        // which is the same failure class as the bootloader-offset folklore.
+        let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) =
+            esp_hal::dma_buffers!(64, STAGE_BYTES);
+        let dma_rx = DmaRxBuf::new(rx_descriptors, rx_buffer).expect("dma rx");
+        let dma_tx = DmaTxBuf::new(tx_descriptors, tx_buffer).expect("dma tx");
+
+        let spi_config = SpiConfig::default()
+            .with_frequency(Rate::from_hz(board::SPI_DISPLAY_HZ))
+            .with_mode(SpiMode::_0);
+        let spi = Spi::new(peripherals.SPI2, spi_config)
+            .expect("SPI failed")
+            .with_sck(peripherals.GPIO6)
+            .with_mosi(peripherals.GPIO7)
+            .with_miso(peripherals.GPIO2)
+            .with_dma(peripherals.DMA_CH0)
+            .with_buffers(dma_rx, dma_tx);
+
+        St7789Display::new(
+            SharedSpiBus::new(spi, dc, lcd_cs, Some(touch_cs), Some(sd_cs)),
+            None,
+            backlight,
+        )
+    };
+
     display.init();
     println!("[DISPLAY] OK");
+
+    // Touch calibration self-test — asserted about itself, on the boot log,
+    // before anyone touches the glass.
+    //
+    // The axis settlement rests on ONE anchored datum: a known physical
+    // top-right press reading raw(3272, 459), observed with finger and dot in
+    // the same view at the same moment. Rather than record that in a comment and
+    // hope a later edit respects it, the firmware re-derives it every boot. If
+    // this line is wrong the build is wrong, and no amount of tapping will fix
+    // it — which is the failure this replaces, because a mis-signed calibration
+    // presents as "touch feels wrong" rather than as an error.
+    //
+    // Costs nothing on the bus: `map` is pure arithmetic over the constants.
+    #[cfg(feature = "board-cyd-c5")]
+    {
+        use crate::drivers::xpt2046::{RawSample, Xpt2046};
+        let probe = Xpt2046::new(board::TOUCH_CAL, display.rotation());
+        let anchor = RawSample { x: 3272, y: 459, z: 1000 };
+        let m = probe.map(&anchor);
+        let ok = m.x == 300 && m.y == 29;
+        println!(
+            "[TOUCH-CAL] anchor raw(3272,459) -> map({},{}) expect(300,29) {}",
+            m.x,
+            m.y,
+            if ok { "PASS" } else { "FAIL — calibration constants changed" }
+        );
+    }
 
     // Slint shell owns the whole watchface + launcher UI now. Construct it once
     // (registers the Slint platform + shows the window). brightness is synced to
@@ -1406,6 +1742,159 @@ async fn main(_spawner: Spawner) -> ! {
         _spawner.spawn(debug_console::debug_console_task(usb).expect("debug_console_task token"));
     }
 
+    // ALSO listen on UART0 — on this board it is the ONLY transport that reaches
+    // a host, and the USB-JTAG task above is deaf here.
+    //
+    // `esp-println` uses the `auto` feature, which picks its transport at RUNTIME
+    // by reading the USB_DEVICE SOF interrupt flag (`0x6000f008` bit 1) — set only
+    // while a USB host is attached, and never reset. The CYD's native USB port is
+    // unplugged, so the flag never latches and every `println!` goes out UART0 to
+    // the CH340. The console read USB-JTAG only, so logs left by one transport
+    // while commands were awaited on another: the cable showed a perfectly healthy
+    // log stream, which reads as "console is fine", and every command written back
+    // to it went nowhere.
+    //
+    // Both tasks run rather than swapping one for the other. They share
+    // `LineAssembler`, so the command grammar cannot fork, and whoever plugs the
+    // native port in later keeps a working console without another image.
+    //
+    // RX pin EXPLICIT — and the previous version of this comment argued for the
+    // opposite, so here is why it was wrong.
+    //
+    // img14b reasoned: `UartRx::new` takes no pin arguments and `init` sets
+    // baud/framing without touching the GPIO matrix, therefore the pins stay as
+    // the bootloader left them. The first half is true and the conclusion does not
+    // follow. Not touching the matrix also means not ESTABLISHING the route, and
+    // esp-hal ties an unconnected peripheral input to a fixed level rather than
+    // leaving it floating — so the peripheral constructed perfectly, announced
+    // itself, and read a constant forever.
+    //
+    // Measured on glass: `[DBGCON] ready (uart0)` PRINTED, `UART0 RX unavailable`
+    // did NOT, the board went on logging — and `ping`/`help` written with the
+    // modem lines held still got zero bytes into the reader. Construction success
+    // and byte delivery are separate things, and a "ready" line only ever proved
+    // the first. Announced-ready-but-deaf is exactly what an unrouted RX looks
+    // like, which is why the acceptance line for the NEXT image is an answered
+    // `ping`, not a printed banner.
+    //
+    // U0RXD = GPIO12 on the ESP32-C5, CITED rather than remembered:
+    // esp-metadata-generated-0.4.0 (the version Cargo.lock resolves)
+    // `src/_generated_esp32c5.rs:4114` — `(12, GPIO12(_0 => U0RXD) () ([Input]
+    // [Output]))`, i.e. IOMUX function 0. U0TXD is GPIO11 on the same evidence.
+    // GPIO12 is otherwise unused on this board (grep confirms no other consumer),
+    // and the C5's PSRAM sits on dedicated MSPI pins, so registering 8 MB does not
+    // contend for it.
+    //
+    // TX is still NOT taken: esp-println drives it through ROM functions addressed
+    // directly, owns no driver state to collide with, and its route demonstrably
+    // survives into the app — logs arrive. Only RX needed connecting. Baud stays
+    // pinned to the monitor's 115200 rather than inheriting a default.
+    //
+    // FOLLOW-UP (Family A, approved for after this image): this site should get the
+    // `declared_pin!` assert so GPIO12 and a board constant cannot drift apart. Not
+    // added here on purpose — introducing a new board constant with no reader is the
+    // disease that audit exists to end, and the assert pattern lands as its own
+    // change.
+    #[cfg(all(feature = "debug-console", feature = "board-cyd-c5"))]
+    {
+        use esp_hal::uart::{Config as UartConfig, UartRx};
+        match UartRx::new(
+            peripherals.UART0,
+            UartConfig::default().with_baudrate(115_200),
+        )
+        .map(|rx| rx.with_rx(peripherals.GPIO12))
+        {
+            Ok(rx) => {
+                _spawner.spawn(
+                    debug_console::debug_console_uart_task(rx.into_async())
+                        .expect("debug_console_uart_task token"),
+                );
+            }
+            // Non-fatal on purpose: losing the automation transport must not cost
+            // the watch its boot. It is loud because a silent failure here would
+            // present as "ui_test hangs", which is the ambiguity this whole change
+            // exists to remove.
+            Err(e) => println!("[DBGCON] ⚠️ UART0 RX unavailable ({:?}) — ui_test cannot drive this build", e),
+        }
+    }
+
+    // === WS2812 status LED — SPIKE probe (smol#486 / #491) ==================
+    // Walks the LED through dim red, green, blue and off, one step per 600 ms, and
+    // LOGS EACH STEP. See drivers/ws2812.rs for the timing derivation.
+    //
+    // Why it logs as loudly as it lights: the pin is vendor-cited but **the LED's
+    // presence is not** — a routed net can have nothing populated, the same open
+    // question this board's BOOT-pin note records. A dark LED is therefore
+    // ambiguous (no LED fitted / wrong pin / bad timing / wrong channel), and the
+    // log is what separates those from firmware that never reached here at all.
+    // Silence and failure must not look alike.
+    //
+    // The probe shows R, G and B SEPARATELY and never white: white is the one
+    // colour that cannot reveal a wire-order swap, which is the most common way
+    // these parts are mis-driven.
+    //
+    // Non-fatal at every step. A status LED must never be able to cost the watch
+    // its boot, and on unproven hardware the failure path is the likely one.
+    #[cfg(feature = "board-cyd-c5")]
+    {
+        use crate::drivers::ws2812;
+        use esp_hal::rmt::{Rmt, TxChannelConfig, TxChannelCreator};
+
+        // Ties the encoder's tick constants to the divider chosen HERE. They are
+        // tick counts, not durations, so a divider change silently invalidates
+        // every one of them — this is the only thing stopping that being silent.
+        const _: () = assert!(ws2812::TICK_NS == 100 && ws2812::CLK_DIVIDER == 8);
+
+        match Rmt::new(peripherals.RMT, Rate::from_mhz(ws2812::SRC_MHZ)) {
+            Ok(rmt) => {
+                let cfg = TxChannelConfig::default().with_clk_divider(ws2812::CLK_DIVIDER);
+                match rmt.channel0.configure_tx(&cfg) {
+                    Ok(ch) => {
+                        let mut ch = ch.with_pin(peripherals.GPIO27);
+                        println!(
+                            "[LED] WS2812 probe: GPIO{} · {} MHz / div {} = {} ns/tick",
+                            board::WS2812_GPIO,
+                            ws2812::SRC_MHZ,
+                            ws2812::CLK_DIVIDER,
+                            ws2812::TICK_NS,
+                        );
+                        for (label, g, r, b) in ws2812::PROBE {
+                            let data = ws2812::encode_grb(g, r, b);
+                            match ch.transmit(&data) {
+                                Ok(t) => match t.wait() {
+                                    Ok(c) => {
+                                        ch = c;
+                                        println!("[LED] sent {label} (g={g} r={r} b={b})");
+                                    }
+                                    // The error tuple hands the channel back, but
+                                    // the probe is aborting, so it is dropped.
+                                    Err((e, _c)) => {
+                                        println!("[LED] ⚠️ wait failed at {label}: {e:?}");
+                                        break;
+                                    }
+                                },
+                                Err((e, _c)) => {
+                                    println!("[LED] ⚠️ transmit failed at {label}: {e:?}");
+                                    break;
+                                }
+                            }
+                            Timer::after(Duration::from_millis(600)).await;
+                        }
+                        println!("[LED] probe done — if nothing lit, see drivers/ws2812.rs");
+                    }
+                    Err(e) => println!("[LED] ⚠️ channel0 configure_tx failed: {e:?}"),
+                }
+            }
+            // Most likely cause if this fires: the clock-source assumption is wrong.
+            // The C5's default is PLL 80 MHz per the generated metadata; a chip whose
+            // RMT lacks that source would land here.
+            Err(e) => println!(
+                "[LED] ⚠️ Rmt::new({} MHz) failed: {e:?} — clock-source assumption wrong",
+                ws2812::SRC_MHZ
+            ),
+        }
+    }
+
     // === Touch (FT3168: INT=GPIO15, RST=GPIO10) ===
     #[cfg(all(feature = "has-cap-touch", not(feature = "board-esp32s3-cyd")))]
     let (mut touch_int, mut touch) = {
@@ -1437,7 +1926,25 @@ async fn main(_spawner: Spawner) -> ! {
     // against drivers/panel.rs). The stubs keep every consumer site compiling:
     // NullTouch reads Ok(None) forever, NullInput's falling-edge future never
     // resolves — which inside a select is exactly "this board has no touch IRQ".
-    #[cfg(not(feature = "has-cap-touch"))]
+    // No cap-touch on this board — but the CYD does have touch: an XPT2046 on
+    // the display's SPI bus. `touch_int` is the REAL PENIRQ line (GPIO3,
+    // confirmed on glass), so `wait_for_falling_edge` genuinely sleeps the
+    // executor until a finger lands instead of spinning a poll.
+    //
+    // GPIO3 has exactly one owner and it is here: the driver is deliberately
+    // built WITHOUT `.with_irq()`. Two ADC conversions on an idle poll is the
+    // price; a wake source that parks the executor is what it buys.
+    #[cfg(all(not(feature = "has-cap-touch"), feature = "board-cyd-c5"))]
+    let (mut touch_int, mut touch) = (
+        Input::new(
+            peripherals.GPIO3,
+            InputConfig::default().with_pull(Pull::Up),
+        ),
+        crate::peripherals::touch::XptTouch::new(display.rotation()),
+    );
+    // A board with neither: stubs whose semantics are honest — read() is
+    // Ok(None) forever and the falling-edge future never resolves.
+    #[cfg(all(not(feature = "has-cap-touch"), not(feature = "board-cyd-c5")))]
     let (mut touch_int, mut touch) = (
         crate::peripherals::touch::NullInput,
         crate::peripherals::touch::NullTouch,
@@ -1463,6 +1970,10 @@ async fn main(_spawner: Spawner) -> ! {
     // esp-hal RTC (rtc_cntl / LPWR peripheral) — drives HP-core light sleep for
     // AOD (#29). The wall clock stays on the external PCF85063 above, which is
     // unaffected by light sleep; this only powers the sleep/wake handshake.
+    // Only the light-sleep path uses this. On a board without that capability it
+    // would claim the LPWR peripheral to do nothing with it, so it is gated with
+    // its single consumer rather than left as a silent reservation.
+    #[cfg(feature = "has-light-sleep")]
     let mut rtc_lp = Rtc::new(peripherals.LPWR);
 
     // #43: fix the RC_FAST calibration esp-hal runs at every sleep entry
@@ -1865,7 +2376,8 @@ async fn main(_spawner: Spawner) -> ! {
     }
 
     // === OTA foundation: report partition layout + boot slot ===
-    let mut flash = esp_storage::FlashStorage::new(peripherals.FLASH);
+    // `flash` was created at the rollback gate above (moved early, #ota) and is reused here.
+    // === OTA foundation (cont.): partition layout + boot slot ===
     let mut config_offset: Option<u32> = None;
     // #55: the app slot the CPU is actually executing from (MMU probe) and
     // both app slots' geometry, feeding the GuardedFlash deny-list below.
@@ -2091,6 +2603,36 @@ async fn main(_spawner: Spawner) -> ! {
     // scanning, the boot burst, and OTA downloads all run there; main drives
     // it over NetCmd and renders from its published snapshot. `boot_connect`
     // mirrors the old auto-connect intent (creds present and not forced-off).
+    let boot_connect = wifi_has_creds && !watch_cfg.wifi_off;
+    // ⚠️ DIAGNOSTIC (`boot-radio-off`) — EMERGENCY MEASURE, NOT A FIX.
+    //
+    // The board is in a deterministic boot-crash loop: WiFi connect squeezes the
+    // heap and a render-time Slint dep-node alloc dies at
+    // `i-slint-core/properties.rs:63` ("allocation failed"), ~15-25 s after every
+    // boot, because the persisted WiFi intent is ON. This suppresses only the
+    // BOOT auto-connect so the board holds uptime and the bench is usable; the
+    // underlying region-architecture work is its own floor-bracketed campaign.
+    //
+    // It does NOT write config — `watch_cfg` is untouched, so nothing persists
+    // and WiFi can still be enabled deliberately from Settings (which will
+    // re-trigger the crash; that is a chosen act, not every boot).
+    //
+    // ★ Deliberately NOT listed in `board-cyd-c5`, which is the OPPOSITE call
+    // from `touch-telemetry`. That one had to survive a forgotten `--features`
+    // because an investigation that evaporates answers nothing. This one must
+    // EVAPORATE by default: a radio silently staying off in a later image would
+    // be a far worse bug than the one it works around. Pass it explicitly or
+    // don't get it.
+    //
+    // Diagnostic value if it does not hold: both panics struck right after
+    // `[WIFI] connected`. If the board still dies with NO such line, then
+    // ESP-NOW/mesh alone squeezes enough to kill it — established for free.
+    #[cfg(feature = "boot-radio-off")]
+    let boot_connect = {
+        let _ = boot_connect;
+        println!("[BOOT] boot-radio-off: STA auto-connect SUPPRESSED (diagnostic image)");
+        false
+    };
     _spawner.spawn(
         crate::net::net_task::net_task(
             wifi_controller,
@@ -2098,7 +2640,7 @@ async fn main(_spawner: Spawner) -> ! {
             flash,
             watch_cfg.ssid.clone(),
             watch_cfg.pass.clone(),
-            wifi_has_creds && !watch_cfg.wifi_off,
+            boot_connect,
         )
         .expect("net_task token"),
     );
@@ -2158,6 +2700,11 @@ async fn main(_spawner: Spawner) -> ! {
     let mut gyro_enabled = false;
     let mut cpu_mhz: u16 = 160;
     let mut last_dt: Option<DateTime> = None;
+    // The clock for a board with no clock. `None` until the first NTP or mesh
+    // adoption arms it; from then on it is what `read_clock` falls back to when
+    // the hardware RTC cannot answer — which on the C5 is always, because every
+    // I2C device there is `FakeI2c`. See `SoftClock`.
+    let mut soft_clock: Option<SoftClock> = None;
     display.set_brightness(brightness);
     // Sync the power-page slider knob to the real boot brightness (else it shows
     // the Slint default while the panel is at watch_cfg.brightness).
@@ -2271,7 +2818,7 @@ async fn main(_spawner: Spawner) -> ! {
                 .store(0, core::sync::atomic::Ordering::Relaxed);
         }
     }
-    if let Ok(dt) = rtc.get_time() {
+    if let Some(dt) = read_clock(&mut rtc, &soft_clock) {
         let _ = shell.set_time(&dt);
         last_dt = Some(dt);
     }
@@ -2286,6 +2833,15 @@ async fn main(_spawner: Spawner) -> ! {
     // latency at IRQ(1.5s) + 0.25s + a render — comfortably inside the 4s
     // hardware cutoff. Re-armed after each AOD light-sleep wake (the embassy
     // clock pauses in sleep, so a plain `now + 250ms` would starve there).
+    //
+    // `has-pmu` (#cyd-c5): the power key is a LATCHED AXP2101 IRQ BIT — there is
+    // no GPIO and no INT line for it. On a PMU-less board there is no register to
+    // read, so the poll is not "degraded", it is meaningless: every 250 ms it
+    // asked the fake bus and printed `[PKEY] I2C poll failed`, four lines a
+    // second forever. d512b3d gated PMU *discovery* and missed this loop, which
+    // is the more visible half. Gated with its state so no `unused` warning is
+    // left behind to be ignored.
+    #[cfg(feature = "has-pmu")]
     let mut next_pkey = Instant::now();
     // Long-press seen -> the Slint arm raises the menu (deferred one dispatch
     // so a game can be exited + the scene resumed first, same tick).
@@ -2301,7 +2857,14 @@ async fn main(_spawner: Spawner) -> ! {
     // done by reading the accel on each short AOD light-sleep poll (below).
     let mut raise_detector = crate::peripherals::imu::RaiseDetector::new();
     let mut next_step_poll = Instant::now();
-    let mut was_touching = false;
+    // Polls still owed after the touch IRQ goes high — see `TOUCH_POLL_TAIL` at
+    // the poll gate. Replaces a `was_touching: bool` that only ever held the
+    // previous frame's IRQ level, which made the tail exactly one poll long.
+    let mut touch_tail: u8 = 0;
+    // Loop-iteration counter for the [RENDER-DBG] heartbeat. Lives out here so it
+    // ticks even when render() is skipped entirely — see the heartbeat itself.
+    #[cfg(feature = "touch-telemetry")]
+    let mut rdbg_ticks: u32 = 0;
 
     // Radio state (#53): user intent vs. radio truth lives in net_task now —
     // the boot auto-connect intent rode the spawn's `boot_connect` arg. Main
@@ -2425,6 +2988,12 @@ async fn main(_spawner: Spawner) -> ! {
     // #46 (BLE bit): restore the persisted BLE toggle (config v4) so BLE-on —
     // and with it the stable-address Bermuda registration (#47) — survives
     // reboots and OTAs. The parked trouble host starts within ~250 ms.
+    // Without the host task there is nothing to start, so the persisted bit must
+    // not be honoured — a UI that says ON while no stack exists is worse than a
+    // board that says OFF honestly.
+    #[cfg(not(feature = "has-ble"))]
+    let mut ble_on = false;
+    #[cfg(feature = "has-ble")]
     let mut ble_on = watch_cfg.ble_on;
     if ble_on {
         ble_bring_up(&mut bt_slot, &_spawner);
@@ -2941,7 +3510,10 @@ async fn main(_spawner: Spawner) -> ! {
             // so `next_pkey` set to a pre-sleep `+250ms` may never elapse.
             // Backdate it to the pre-sleep stamp — the poll below then runs
             // on every 700ms AOD wake, keeping the power key live in AOD.
-            next_pkey = t0;
+            #[cfg(feature = "has-pmu")]
+            {
+                next_pkey = t0;
+            }
 
             // Wrist-raise: read one accel sample and test the tilt-to-wake
             // gesture. Accel is alive during AOD (power_down keeps it at 62.5Hz),
@@ -2981,7 +3553,7 @@ async fn main(_spawner: Spawner) -> ! {
             // embassy-time froze during sleep, so the loop's next_rtc gate won't
             // refresh last_dt — force a read now so the AOD minute repaint and the
             // wall-clock AOD->off (below) both see the real time (#29 DS1).
-            if let Ok(dt) = rtc.get_time() {
+            if let Some(dt) = read_clock(&mut rtc, &soft_clock) {
                 last_dt = Some(dt);
             }
             println!(
@@ -3292,7 +3864,7 @@ async fn main(_spawner: Spawner) -> ! {
         // no-ops until the second actually ticks). Read at state >= 1 too so the
         // AOD minute-gated repaint has a fresh `last_dt` to compare against.
         if screen_state >= 1 && now >= next_rtc {
-            if let Ok(dt) = rtc.get_time() {
+            if let Some(dt) = read_clock(&mut rtc, &soft_clock) {
                 // Feed the notification wall clock (#32): arrival stamps and
                 // age labels ride the PCF85063, not embassy-time (which AOD
                 // light-sleep freezes).
@@ -3383,6 +3955,10 @@ async fn main(_spawner: Spawner) -> ! {
         // hard poweroff) and any wake (tap/raise/BOOT) re-arms the key within
         // 250ms. Making PWRON itself a wake source needs the PMIC INT line,
         // which isn't routed — documented follow-up in #48.
+        //
+        // `has-pmu` (#cyd-c5): no PMU means no latched PWRON bit to read. See
+        // the `next_pkey` declaration for why this is a gate and not a fallback.
+        #[cfg(feature = "has-pmu")]
         if now >= next_pkey {
             next_pkey = now + Duration::from_millis(250);
             // While the menu is up, keep its VBUS caption honest at this same
@@ -3461,11 +4037,83 @@ async fn main(_spawner: Spawner) -> ! {
         let mut swipe_start_y: u16 = 0;
         let mut tap_event = false;
         let mut touch_point: Option<crate::peripherals::touch::TouchPoint> = None;
+        // ★ THE POLL TAIL MUST OUTLAST THE DRIVER'S RELEASE DEBOUNCE.
+        //
+        // This used to be `(int_low || was_touching)` with `was_touching = int_low`
+        // — i.e. the previous frame's IRQ level, a tail of exactly ONE poll after
+        // the finger lifts. The CYD's resistive driver needs TWO consecutive
+        // below-threshold reads to declare a lift (xpt2046::RELEASE_DEBOUNCE),
+        // because a resistive bridge chatters where a capacitive controller
+        // reports `fingers == 0` cleanly. So:
+        //
+        //   finger up  -> poll -> None -> releasing=1, 1 < 2, NOT a lift yet
+        //   next frame -> tail exhausted -> NO POLL
+        //
+        // The second None never arrived, the lift was never declared, `tracking`
+        // wedged true, and no gesture could ever complete again. Exactly one
+        // gesture worked per screen wake. It presented as "first tap works, then
+        // freezes until the screen sleeps and wakes".
+        //
+        // It was LATENT for the whole port and image 9 exposed it: at
+        // TOUCH_PRESSURE_THRESHOLD=400 light contact chattered constantly, so
+        // mid-gesture double-dropouts declared lifts by accident all the time.
+        // Dropping the gate to 100 accepted that contact and removed the accidents
+        // that were papering over the missing lift. The threshold fix was correct
+        // and it uncovered this.
+        //
+        // Derived, not hardcoded, so the two layers cannot drift apart again. The
+        // +1 is margin: a single spurious in-range sample resets `releasing`, and
+        // a tail of exactly the debounce would then fall one short again.
+        #[cfg(feature = "board-cyd-c5")]
+        const TOUCH_POLL_TAIL: u8 = crate::drivers::xpt2046::RELEASE_DEBOUNCE + 1;
+        // The C6's FT3168 reports finger count directly, so one read sees the
+        // release. 2 keeps a margin without pretending it needs the C5's rule.
+        #[cfg(not(feature = "board-cyd-c5"))]
+        const TOUCH_POLL_TAIL: u8 = 2;
         let int_low = touch_int.is_low();
-        let touch_active = screen_state >= 2 && (int_low || was_touching);
-        was_touching = int_low;
+        if int_low {
+            touch_tail = TOUCH_POLL_TAIL;
+        } else {
+            touch_tail = touch_tail.saturating_sub(1);
+        }
+        let touch_active = screen_state >= 2 && (int_low || touch_tail > 0);
+        // ★ LOOP-SIDE HEARTBEAT — deliberately NOT inside `render()`.
+        //
+        // The previous version lived in render() and was blind by construction:
+        // render() is not called at all while `screen_state < 2`, and in AOD it is
+        // called only on a minute change, which is itself gated on a time source
+        // this board does not have without a radio (no RTC — every I2C device is
+        // `FakeI2c`). So the counter froze at exactly the moment silence needed
+        // explaining, and 2.5 minutes of a live board produced no lines at all.
+        //
+        // Here it runs once per loop iteration unconditionally, and it prints the
+        // REASON for silence rather than leaving it to be guessed: screen_state
+        // says whether render was even eligible, paints says whether any happened.
+        // Silence in the log now means the log was lost — nothing else.
+        #[cfg(feature = "touch-telemetry")]
+        {
+            rdbg_ticks = rdbg_ticks.wrapping_add(1);
+            if rdbg_ticks % 128 == 0 {
+                println!(
+                    "[RENDER-DBG] tick x{} screen_state={} render_eligible={} paints={} page={}",
+                    rdbg_ticks,
+                    screen_state,
+                    screen_state >= 2,
+                    crate::ui::slint_platform::RDBG_PAINTS
+                        .load(core::sync::atomic::Ordering::Relaxed),
+                    shell.page(),
+                );
+            }
+        }
         if touch_active {
-            if let Ok((point, event)) = touch.poll() {
+            // The bus argument is the CYD's shared-SPI reality made explicit:
+            // borrowing the display for the call is what makes "never poll touch
+            // inside a pixel transaction" a compile error. See `XptTouch`.
+            #[cfg(feature = "board-cyd-c5")]
+            let polled = touch.poll(display.bus_mut());
+            #[cfg(not(feature = "board-cyd-c5"))]
+            let polled = touch.poll();
+            if let Ok((point, event)) = polled {
                 touch_point = point;
                 if let Some(swipe) = event {
                     swipe_event = Some(swipe.direction);
@@ -3618,11 +4266,31 @@ async fn main(_spawner: Spawner) -> ! {
                 }
             }
         }
-        if idle_secs >= 180 && screen_state > 0 {
+        // ★ NEVER ENTER A STATE YOU CANNOT REPAINT OUT OF.
+        //
+        // AOD (state 1) repaints ONLY on a minute change, and that repaint is gated
+        // on `last_dt` being Some. So with no time source the AOD screen freezes on
+        // whatever was last painted and never updates again — and `render()` is not
+        // even called, so nothing can recover it but a touch.
+        //
+        // On THIS board that is reachable in normal operation, not a corner: there is
+        // no RTC — every I2C device is `board::fake_i2c::FakeI2c` and `rtc.get_time()`
+        // always errors — so network time is the ONLY source. With the radio down
+        // (`boot-radio-off`, or simply no AP) the watch has no time indefinitely, and
+        // ~15 s of idle put it in an unrepaintable state. JP reported it as "it seems
+        // to freeze or something all the time", which is exactly what it is.
+        //
+        // So: no time, no sleep. Stay at state 2 (dim, still repainting) rather than
+        // descending into a state whose exit condition depends on data we do not have.
+        // This is self-limiting — a build with a working time source is unaffected,
+        // because `last_dt` is Some — and it is a latent bug on ANY board that loses
+        // its clock, not a CYD workaround.
+        let time_known = last_dt.is_some();
+        if time_known && idle_secs >= 180 && screen_state > 0 {
             display.set_brightness(0x00);
             display.display_off();
             screen_state = 0;
-        } else if idle_secs >= 15 && screen_state > 1 {
+        } else if time_known && idle_secs >= 15 && screen_state > 1 {
             // A shell modal (switcher/shade) blocks AOD: dimming into an AOD
             // clock OVER a modal would be dishonest — go dark like any
             // non-clock page instead.
@@ -3753,15 +4421,20 @@ async fn main(_spawner: Spawner) -> ! {
         // One-shot NTP handoff from the burst: main owns the RTC + mesh, so
         // the time is APPLIED here (the socket query ran in net_task).
         if let Some(unix) = crate::net::net_task::take_ntp_unix() {
-            let (h, m, s) = set_rtc_from_unix(&mut rtc, unix);
-            println!("[NTP] {h:02}:{m:02}:{s:02} (US Pacific), unix={unix}");
+            let (dt, stored) = set_rtc_from_unix(&mut rtc, unix);
+            // Say whether the chip TOOK it, not what we meant to write.
+            println!(
+                "[NTP] {:02}:{:02}:{:02} (US Pacific), unix={} rtc_stored={}",
+                dt.hours, dt.minutes, dt.seconds, unix, stored
+            );
             sync_src = "ntp";
             last_sync = now;
             mesh.set_time_authoritative(unix, now.as_secs());
-            if let Ok(dt) = rtc.get_time() {
-                last_dt = Some(dt);
-            }
-            println!("[NTP] synced - RTC set, mesh authority claimed");
+            // The soft clock is armed whether or not the chip took it: it is the
+            // fallback, and on a board with no RTC it is the ONLY store.
+            soft_clock = Some(SoftClock::set(unix));
+            last_dt = read_clock(&mut rtc, &soft_clock);
+            println!("[NTP] synced - mesh authority claimed");
         }
         // One-shot weather handoff (fetched in the same burst window).
         if let Some((temp_f, code)) = crate::net::net_task::take_weather() {
@@ -3821,7 +4494,10 @@ async fn main(_spawner: Spawner) -> ! {
                         shell.render(&mut display);
                         Timer::after(Duration::from_millis(1200)).await;
                     }
-                    esp_hal::system::software_reset();
+                    // ARMED: a bare software_reset can hang in ROM on this chip —
+                    // measured on this very path (OTA staged-reboot, >4 min silent,
+                    // manual EN pulse to recover). See `armed_reset`.
+                    deliberate_reset("OTA staged - applying update");
                 }
                 OtaPhase::Failed { msg } => {
                     ota_status_text = msg;
@@ -3842,8 +4518,7 @@ async fn main(_spawner: Spawner) -> ! {
                     // honor the reboot now (edge-triggered, so a stale Failed
                     // from an earlier update can never false-fire).
                     if reboot_deadline.is_some() {
-                        println!("[OTA] reboot-queued update failed - rebooting anyway");
-                        esp_hal::system::software_reset();
+                        deliberate_reset("OTA reboot-queued update failed - rebooting anyway");
                     }
                 }
             }
@@ -3851,8 +4526,7 @@ async fn main(_spawner: Spawner) -> ! {
         }
         // REBOOT-with-OTA deadline backstop (edge above handles the fast path).
         if reboot_deadline.is_some_and(|t| now >= t) {
-            println!("[OTA] reboot-queued update still pending at deadline - rebooting");
-            esp_hal::system::software_reset();
+            deliberate_reset("OTA reboot-queued update still pending at deadline");
         }
 
         // === Push-OTA announce accept ===
@@ -4129,26 +4803,48 @@ async fn main(_spawner: Spawner) -> ! {
                     .await;
                     match event {
                         Some(MeshEvent::TimeAdopted { unix, from_id }) => {
-                            let (h, m, s) = set_rtc_from_unix(&mut rtc, unix);
+                            let (dt, stored) = set_rtc_from_unix(&mut rtc, unix);
                             sync_src = "mesh";
                             last_sync = now;
+                            soft_clock = Some(SoftClock::set(unix));
+                            last_dt = read_clock(&mut rtc, &soft_clock);
+                            // `rtc_stored=false` is EXPECTED on this board and is
+                            // the line whose absence hid the blank clock: six
+                            // adoptions all logged as successes.
                             println!(
-                                "[MESH] RTC set from mesh (id{from_id}): {h:02}:{m:02}:{s:02}"
+                                "[MESH] time adopted from id{from_id}: {:02}:{:02}:{:02} rtc_stored={}",
+                                dt.hours, dt.minutes, dt.seconds, stored
                             );
-                            if let Ok(dt) = rtc.get_time() {
-                                last_dt = Some(dt);
-                            }
                         }
                         // CFG `S`: apply live + persist. EDGE-TRIGGERED save —
                         // the gateway re-broadcasts cached configs every ~10s,
                         // so a same-value re-arm must never wear flash.
                         Some(MeshEvent::CfgScreen { page }) => {
-                            // Switch the visible page live (ShellUi::set_page
-                            // clamps out-of-range). Takes effect immediately on
-                            // the watchface; if we're in an app it sets the page
-                            // the shell returns to. The save stays edge-triggered.
-                            shell.set_page(page as i32);
+                            // ★ THE VISIBLE-PAGE WRITE IS EDGE-TRIGGERED TOO, and
+                            // it was not. The guard four lines down existed, was
+                            // correct, and protected the wrong thing: it stopped
+                            // the re-broadcast wearing FLASH while letting it
+                            // overwrite the user's NAVIGATION. The gateway
+                            // re-broadcasts cached configs every ~10 s, so an
+                            // unconditional `set_page` here snapped the watch back
+                            // to `default_page` (PAGE_CLOCK = 0) every ten
+                            // seconds — a swipe to page 4 reverted before the user
+                            // could believe it worked.
+                            //
+                            // Gated on `default_page != page` rather than on
+                            // "differs from the page showing now", deliberately: a
+                            // genuine remote go-to-page must still work, and
+                            // comparing against the live page would make a user
+                            // who swiped away from default_page unreachable by
+                            // remote command. Comparing against the CONFIG drops
+                            // only the idempotent re-arms, which is exactly the
+                            // set that should be dropped.
+                            //
+                            // Switch takes effect immediately on the watchface; in
+                            // an app it sets the page the shell returns to.
                             if watch_cfg.default_page != page {
+                                println!("[CFG] screen page -> {page} (config changed; re-arms ignored)");
+                                shell.set_page(page as i32);
                                 watch_cfg.default_page = page;
                                 // Deferred (#75): mark dirty; the flush block writes once at a
                                 // quiet moment. An inline erase here can hang the watch.
@@ -4172,8 +4868,7 @@ async fn main(_spawner: Spawner) -> ! {
                         // consumed but ignored — never a reboot-loop).
                         Some(MeshEvent::CfgReboot) => {
                             if now_ms >= REBOOT_DEBOUNCE_MS {
-                                println!("[CFG] remote reboot - software_reset()");
-                                esp_hal::system::software_reset();
+                                deliberate_reset("CFG remote reboot");
                             } else {
                                 println!("[CFG] reboot ignored (boot debounce)");
                             }
@@ -4400,6 +5095,16 @@ async fn main(_spawner: Spawner) -> ! {
         // single-connection peripheral host.)
         if ble_toggle_request {
             ble_toggle_request = false;
+            // No host task on this board — say so instead of flipping a dot that
+            // represents nothing. See the `has-ble` gate at the radio init.
+            #[cfg(not(feature = "has-ble"))]
+            {
+                shell.set_toast("BLE: not on this board");
+                toast_active = true;
+                toast_until = Instant::now() + Duration::from_secs(3);
+            }
+            #[cfg(feature = "has-ble")]
+            {
             let persist_intent;
             if !ble_on {
                 ble_on = true;
@@ -4442,6 +5147,7 @@ async fn main(_spawner: Spawner) -> ! {
                 }
             }
             power_stats.ble_on = ble_on;
+            }
         }
 
         // Push radio chrome (wifi/ble/mesh-peers) only when it actually changed —
@@ -4728,6 +5434,16 @@ async fn main(_spawner: Spawner) -> ! {
                     shell.set_radios(wifi_connected, ble_on, last_mesh_peers);
                     prev_radios = (wifi_connected, ble_on, last_mesh_peers);
                     shell.set_fam(&prev_fam);
+                    // C2 (#cyd-c5): UNCONDITIONAL, unlike the polling sites —
+                    // a fresh scene is all defaults, so this re-push runs even
+                    // when the battery was never read. On a board with no PMU
+                    // `batt_pct` is still its 0 initialiser, and `set_battery`
+                    // clamps with `pct.min(100) as i32`, so -1 cannot be passed
+                    // through it: the pill would read "0 %" rather than blank.
+                    // Skipping the publish leaves `battery-percent` at
+                    // shell.slint's own -1 default, which renders "--" — an
+                    // honest blank instead of a plausible lie.
+                    #[cfg(feature = "has-pmu")]
                     shell.set_battery(batt_pct, batt_mv, charging);
                     shell.set_brightness_from_raw(brightness);
                     shell.set_gyro(gyro_enabled);
@@ -4805,7 +5521,81 @@ async fn main(_spawner: Spawner) -> ! {
                 // overlay app doesn't fan out here.
                 shell.mirror_overlays(app_state);
                 shell.handle_touch(touch_point, swipe_event, swipe_start_y);
+                let prev_app_state = app_state;
                 app_state = shell.reconcile_overlay();
+                // ★ LAUNCHER PRE-FLIGHT: DECLINE RATHER THAN DIE.
+                //
+                // Opening the launcher instantiates the LauncherOverlay subtree plus
+                // 8 AppIcons in one burst, and on this board that allocation FAILS —
+                // `vtable/vrc.rs:155` (`NonNull::new(alloc(..)).unwrap()`) panics and
+                // custom-halt reboots the watch. JP reported it as "I can never go
+                // back to home page with buttons": he taps APPS, the watch reboots,
+                // and from outside that is a button doing nothing.
+                //
+                // This does not fix the OOM — PSRAM registration does, and that is its
+                // own floor-bracketed campaign. It converts a REBOOT into a TOAST.
+                //
+                // ★ Why shipping a threshold I cannot yet measure is defensible here,
+                // when it was not for TOUCH_PRESSURE_THRESHOLD: the failure is
+                // ASYMMETRIC. Today's behaviour is a reboot, so
+                //   too conservative -> launcher never opens, and it SAYS SO
+                //   too permissive   -> sometimes opens, sometimes reboots (= today)
+                // Every possible threshold is at least as good as the status quo.
+                // There is no wrong answer that is worse than what we have.
+                //
+                // ★ And it INSTRUMENTS ITS OWN GUESS. The launcher has never once
+                // opened successfully, so its true footprint is unmeasured and cannot
+                // be measured any other way. Logging BOTH paths means JP's captures
+                // converge on the real requirement, and the next iteration sets this
+                // number from data instead of inheriting it forever — which is the
+                // difference between this and the 400-threshold mistake.
+                //
+                // Reads `stats()` only, never `largest_free_block()`: that probes by
+                // allocating, and probing the heap to decide whether the heap can take
+                // an allocation is a good way to cause the thing you are testing for.
+                if app_state == AppState::Launcher && prev_app_state != AppState::Launcher {
+                    const LAUNCHER_FREE_FLOOR: usize = 24 * 1024;
+                    let hs = esp_alloc::HEAP.stats();
+                    let rf = |i: usize| hs.region_stats[i].as_ref().map(|r| r.free).unwrap_or(0);
+                    #[cfg(feature = "has-psram")]
+                    let psram_rf = rf(RGN_PSRAM);
+                    #[cfg(not(feature = "has-psram"))]
+                    let psram_rf = 0usize;
+                    // NOTE on the floor now that PSRAM exists: `total` includes the
+                    // external region, so on a `has-psram` board this gate passes with
+                    // ~8 MB of headroom and the decline path should never fire again.
+                    // The gate STAYS rather than being deleted — it is the tripwire that
+                    // says so out loud. If a DECLINE line ever appears on a PSRAM build,
+                    // the external region did not register (compare the `[PSRAM]` boot
+                    // line) and the firmware silently fell back to internal RAM.
+                    let total = esp_alloc::HEAP.free();
+                    if total < LAUNCHER_FREE_FLOOR {
+                        println!(
+                            "[LAUNCHER] DECLINED open: total_free={} < floor={} (main={} recl={} psram={})",
+                            total,
+                            LAUNCHER_FREE_FLOOR,
+                            rf(RGN_MAIN),
+                            rf(RGN_RECL),
+                            psram_rf,
+                        );
+                        shell.set_launcher_open(false);
+                        shell.set_toast("Low memory \u{2014} launcher unavailable");
+                        toast_until = now + Duration::from_secs(4);
+                        toast_active = true;
+                        app_state = prev_app_state;
+                    } else {
+                        // The other half of the measurement: this is what the heap
+                        // looked like on an attempt that was ALLOWED. Compare against
+                        // the next [PANIC-HEAP] line to learn the real cost.
+                        println!(
+                            "[LAUNCHER] open attempt: total_free={} main={} recl={} psram={}",
+                            total,
+                            rf(RGN_MAIN),
+                            rf(RGN_RECL),
+                            psram_rf,
+                        );
+                    }
+                }
 
                 // WLED remote: back-chevron closes; a tapped tile broadcasts a
                 // WiZmote frame over ESP-NOW (reusing the mesh block's broadcast
@@ -4820,7 +5610,15 @@ async fn main(_spawner: Spawner) -> ! {
                     if let Some(btn) = wled_button(act) {
                         if net.radio_started && esp_now_peer_added {
                             wled_seq = wled_seq.wrapping_add(1);
-                            let frame = wled_wizmote::encode_wizmote(btn, wled_seq, batt_pct);
+                            // C4 (#cyd-c5): the WiZmote frame carries a battery byte.
+                    // With no PMU `batt_pct` is 0, and this frame leaves the
+                    // board's footprint on OTHER PEOPLE'S hardware — a WLED
+                    // device would show a dead remote. `None` is the honest
+                    // reading of "this remote has no battery to report".
+                    #[cfg(feature = "has-pmu")]
+                    let frame = wled_wizmote::encode_wizmote(btn, wled_seq, batt_pct);
+                    #[cfg(not(feature = "has-pmu"))]
+                    let frame = wled_wizmote::encode_wizmote(btn, wled_seq, 0xFF);
                             crate::net::smol_mesh::send_bounded(
                                 &mut esp_now,
                                 &esp_radio::esp_now::BROADCAST_ADDRESS,
@@ -5356,6 +6154,9 @@ async fn main(_spawner: Spawner) -> ! {
                         // the latch dies with it.
                         voice_latch = None;
                     } else {
+                        #[cfg(feature = "board-cyd-c5")]
+                        let finger_down = matches!(touch.read(display.bus_mut()), Ok(Some(_)));
+                        #[cfg(not(feature = "board-cyd-c5"))]
                         let finger_down = matches!(touch.read(), Ok(Some(_)));
                         if finger_down {
                             voice_latch_up = 0;
@@ -5424,6 +6225,9 @@ async fn main(_spawner: Spawner) -> ! {
                                 peak_dbfs = dbfs;
                             }
                             // Authoritative finger-present via I2C (fingers == 0 ⇒ up).
+                            #[cfg(feature = "board-cyd-c5")]
+                            let finger_down = matches!(touch.read(display.bus_mut()), Ok(Some(_)));
+                            #[cfg(not(feature = "board-cyd-c5"))]
                             let finger_down = matches!(touch.read(), Ok(Some(_)));
                             if finger_down {
                                 up = 0;
@@ -5901,8 +6705,8 @@ async fn main(_spawner: Spawner) -> ! {
                                 #[cfg(feature = "has-pmu")]
                                 if let Ok(Some(key)) = power.poll_power_key() {
                                     act = Some(match key {
-                                        crate::peripherals::power::PowerKey::Long => pwron_long,
-                                        crate::peripherals::power::PowerKey::Short => pwron_short,
+                                        PowerKey::Long => pwron_long,
+                                        PowerKey::Short => pwron_short,
                                     });
                                 }
                                 // Consume the latch set by `poll_button_edge`.
@@ -6604,7 +7408,7 @@ async fn main(_spawner: Spawner) -> ! {
                         toast_until = now + Duration::from_secs(30);
                         toast_active = true;
                     } else {
-                        esp_hal::system::software_reset();
+                        deliberate_reset("power-page reboot");
                     }
                 }
                 if shell.req.power_shutdown.take() {
@@ -6614,11 +7418,97 @@ async fn main(_spawner: Spawner) -> ! {
                     // stops; PWRON (128ms ONLEVEL) powers back on. On USB the
                     // PMIC re-powers immediately = a cold reboot (the menu
                     // caption says so while VBUS is live).
-                    println!("[PKEY] SHUTDOWN -> AXP2101 poweroff (0x10 bit0)");
-                    if power.shutdown().is_err() {
-                        // Still alive = the write never landed. Keep the menu
-                        // up rather than pretending; the log tells the story.
-                        println!("[PKEY] poweroff write FAILED (I2C)");
+                    #[cfg(feature = "has-pmu")]
+                    {
+                        println!("[PKEY] SHUTDOWN -> AXP2101 poweroff (0x10 bit0)");
+                        if power.shutdown().is_err() {
+                            // Still alive = the write never landed. Keep the menu
+                            // up rather than pretending; the log tells the story.
+                            println!("[PKEY] poweroff write FAILED (I2C)");
+                        }
+                    }
+                    // === SOFT DOUSE (#cyd-c5) ===
+                    //
+                    // A board with no PMIC cannot cut its own rails, and deep
+                    // sleep is version-blocked here (esp-hal 1.1.x has no C5
+                    // sleep driver, and 1.2 — which does — breaks esp-radio, so
+                    // it is radio XOR sleep). This board is mains-powered, so
+                    // the point was never current draw: it is LOOKING off, with
+                    // an instant relight.
+                    //
+                    // The contract is BINDING and it is the shipped caption:
+                    // "screen and radios off · tap the glass to wake"
+                    // (board::cyd_c5's soft-douse block). A user reads that
+                    // sentence to learn how to UNDO this, so every clause has to
+                    // be true — which is why the wake is a real touch-IRQ wait
+                    // and the radios really come back.
+                    #[cfg(not(feature = "has-pmu"))]
+                    {
+                        // Restore-to-PRE-DOUSE, not force-on: the promise is
+                        // no-lost-state. If the link was down before, waking must
+                        // not switch it on.
+                        let wifi_was_wanted = net.wanted;
+                        println!(
+                            "[DOUSE] soft douse — wifi_was={} · tap the glass to wake",
+                            wifi_was_wanted
+                        );
+
+                        // Radios down. `Drop(User)` also clears `Burst`, and
+                        // deliberately does NOT tear down a Session/Story/Voice
+                        // hold — a background flow surviving a screen-off is
+                        // correct, and dropping it would lose state the caption
+                        // promises to keep.
+                        let _ = crate::net::net_task::send(
+                            crate::net::net_task::NetCmd::Drop(
+                                crate::net::net_task::Hold::User,
+                            ),
+                        );
+
+                        // Screen off: backlight dark AND the panel asleep. The
+                        // backlight alone would leave a faintly-lit black frame
+                        // on an IPS panel — "off" has to survive being looked at
+                        // in a dark room.
+                        shell.set_power_menu_open(false);
+                        display.set_brightness(0);
+                        display.display_off();
+
+                        // Wait for a FRESH tap. The finger that pressed DOUSE is
+                        // very likely still on the glass, and GPIO3 is level-ish
+                        // (PENIRQ is held low while pressed) — so waiting for a
+                        // falling edge immediately would either miss the edge
+                        // that already happened or wake on the press that caused
+                        // the douse. Require release first, then an edge.
+                        while touch_int.is_low() {
+                            Timer::after(Duration::from_millis(40)).await;
+                        }
+                        touch_int.wait_for_falling_edge().await;
+
+                        // Relight. `display_on` is SLPOUT + DISPON, undoing the
+                        // `display_off` above; brightness restores the backlight.
+                        display.display_on();
+                        display.set_brightness(brightness);
+
+                        // Radios back WITH the screen — clause (b) of the
+                        // contract, and the one that would be easiest to quietly
+                        // skip.
+                        if wifi_was_wanted {
+                            let _ = crate::net::net_task::send(
+                                crate::net::net_task::NetCmd::Raise(
+                                    crate::net::net_task::Hold::User,
+                                ),
+                            );
+                        }
+
+                        // Rejoin the loop as a normal wake — same state the AOD
+                        // tap-wake path sets, so the next tick renders a live
+                        // clock rather than a stale AOD frame.
+                        last_interaction = Instant::now();
+                        screen_state = 3;
+                        next_flush = last_interaction;
+                        shell.set_aod(false);
+                        shell.hint_wake();
+                        shell.request_redraw();
+                        println!("[DOUSE] woke on touch — screen + radios restored");
                     }
                 }
                 // === App switcher (#31) ===
@@ -6953,6 +7843,9 @@ async fn main(_spawner: Spawner) -> ! {
                                 shell.resume_scene();
                                 prev_page = -1;
                                 prev_radios = (!wifi_connected, ble_on, last_mesh_peers);
+                                // C2: the second unconditional re-push — same
+                                // reasoning as the game-exit path above.
+                                #[cfg(feature = "has-pmu")]
                                 shell.set_battery(batt_pct, batt_mv, charging);
                                 if let Some(dt) = last_dt.as_ref() {
                                     let _ = shell.set_time(dt);
@@ -7180,7 +8073,7 @@ async fn main(_spawner: Spawner) -> ! {
 #[cfg(feature = "story")]
 struct StoryPlayUi<'a> {
     shell: &'a mut ShellUi,
-    display: &'a mut crate::drivers::ActivePanel<'static>,
+    display: &'a mut crate::board::BoardDisplay<'static>,
     /// Finger-down poll. A `dyn` closure rather than the touch driver so this
     /// struct carries no device generics — same reason `voice_tts::speak_text`
     /// takes `&mut dyn FnMut`.
@@ -7281,7 +8174,7 @@ fn run_fb_app(
     app: &mut dyn App,
     input: &AppInput,
     fb: &mut Framebuffer,
-    display: &mut ActivePanel,
+    display: &mut board::BoardDisplay,
     now: Instant,
     next_flush: &mut Instant,
 ) -> (bool, Option<Sfx>) {

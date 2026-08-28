@@ -23,6 +23,8 @@ pub mod net_task;
 pub mod ota_http;
 #[cfg(feature = "mesh-ota")]
 pub mod ota_mesh;
+/// App-level OTA rollback gate — this board's bootloader has none (acceptance 5.9).
+pub mod ota_rollback;
 // Per-device SIGIL IDENTITY from the efuse MAC (#34): name, node id,
 // per-watch OTA topic. `mac` is a logs/debug field until a consumer lands.
 #[allow(dead_code)]

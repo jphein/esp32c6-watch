@@ -447,7 +447,6 @@ export component WatchShell inherits Window {
     // BOTH layouts, so it MUST exist here too or the CYD arms fail to compile
     // (no method get_clock_seconds_live). SAFE per the RULE above: both
     // properties feed only the clock face, which sits UNDER every overlay.
-    out property <bool> clock-seconds-live: root.current-page == 0 && !root.covered;
 
     // ---- RULE, learned the hard way (0685985) ----------------------------------
     // NEVER gate an element on `covered` if that element can only become visible
@@ -469,6 +468,30 @@ export component WatchShell inherits Window {
     // On the clock page it is solid; on a peek it rides the hint tween.
     property <float> chrome-alpha: root.current-page == 0
         ? 1.0 : (root.hints-lit ? 1.0 : 0.0);
+
+    /// Is anything actually LOOKING at the per-second clock properties?
+    ///
+    /// `seconds-text` and `minute-progress` are consumed by exactly one component
+    /// — `clock.slint`, page 0 — and both genuinely change every second. So
+    /// writing them while the clock face is off screen dirties an occluded region:
+    /// the renderer marks the scene dirty, walks all of it, pays the full
+    /// scene-walk CPU, and emits ZERO spans. That is the `draw=true lines=0
+    /// spans=0` phantom observed five times at ~1 s intervals on img13, while JP
+    /// was inside the launcher and reported "bogs down and doesn't swipe".
+    ///
+    /// Same starvation as the chrome tween this file just lost, arriving by a
+    /// different route: the tween burned frames in bursts, this burns one walk per
+    /// second forever. A repaint that emits no pixels is pure theft.
+    ///
+    /// `out` rather than a Rust-side recomputation ON PURPOSE. `covered` is
+    /// composed from thirteen overlay flags above; duplicating that expression in
+    /// Rust would create a second definition free to drift from this one — the
+    /// declared-but-unchecked disease. Rust asks; Slint decides.
+    ///
+    /// Checked against the RULE above before writing this, rather than assuming:
+    /// these two properties feed only the clock face, which sits UNDER every
+    /// overlay, so neither can become visible *because* a covered surface is up.
+    out property <bool> clock-seconds-live: root.current-page == 0 && !root.covered;
 
     // Page backdrop. On the dark schemes `Theme.bg` is solid #000000. NOTE for
     // this panel: black is no longer free. The C6 comment called true black
@@ -711,7 +734,24 @@ export component WatchShell inherits Window {
         width: parent.width;
         height: Geom.chrome-hit;
         opacity: root.chrome-alpha;
-        animate opacity { duration: 480ms; easing: ease-in-out; }
+        // TWEEN DELETED — invoking the exit condition written above it. Ground 2
+        // ("it only ever tweens on a PEEK over a non-clock page ... the resident
+        // case costs nothing") is FALSE off page 0, which is where JP reports the
+        // bog. `chrome-alpha` is the constant 1.0 only on page 0; everywhere else
+        // it takes the computed branch `hints-lit ? 1.0 : 0.0`, so EVERY hint
+        // cycle ran a 480 ms tween across this full-width 44-row band and the
+        // rail's 88 rows with it. The three grounds had to hold together; one
+        // failed, and the note pre-committed the remedy: hard cut, peek simply
+        // appears.
+        //
+        // The four sibling hint tweens (:559 :583 :609 :642) are KEPT, and the
+        // dividing line is ROWS rather than area — this renderer issues one SPI
+        // window per line, so a full-WIDTH row is the unit that costs. This band
+        // is 320 px wide over 44 rows; the hints are 30 px and 104 px wide, so
+        // their rows are nearly free and they still satisfy the "one small
+        // contiguous region" rule the note sets out. They are also the actual
+        // gesture affordance, so fading them is doing visible work. Deleted here:
+        // the two widest consumers (this band, and the rail's 88 rows below).
 
         RadioChip {
             x: Geom.safe-side; y: Geom.chrome-y;
@@ -772,7 +812,10 @@ export component WatchShell inherits Window {
         width: 44px;
         height: 88px;
         opacity: root.chrome-alpha;
-        animate opacity { duration: 480ms; easing: ease-in-out; }
+        // TWEEN DELETED — same `chrome-alpha` ground-2 failure as the chrome band
+        // above. This one is 44x88, so it added another 88 rows to every tweened
+        // frame; the two together are what made "swiping away" unreliable, since
+        // the touch poll competes with the repaint for the same ~30 ms.
         clicked => { root.current-page = mod(root.current-page + 1, 5); }
         VerticalLayout {
             x: 33px;

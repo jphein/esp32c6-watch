@@ -171,21 +171,77 @@ pub fn handle_announce(payload: &[u8]) {
         }
     };
     println!("[OTA] announce received: build {build} (running {})", BUILD_EPOCH);
-    if build <= BUILD_EPOCH {
-        println!("[OTA] announce rejected (build {build} <= running {})", BUILD_EPOCH);
+    // Every refusal reason lives in ONE place — see `announce_refusal`.
+    if announce_refusal(build).is_some() {
         return;
     }
-    let refused = LAST_REFUSED_BUILD.lock(|cell| *cell.borrow());
-    if build == refused {
+    queue_announce(build, url);
+}
+
+/// Queue a validated announce. **The ONLY way an announce can be queued.**
+///
+/// # Why this is a separate function, and why it is the only door
+///
+/// `PENDING_ANNOUNCE` is a PRIVATE static, so nothing outside this module can queue
+/// an announce without calling a public function here — and this is the only one
+/// that queues. That is deliberate structure, not tidiness.
+///
+/// The refusal checks above ([`handle_announce`]) were written for the **MQTT/HTTP**
+/// announce path. When a second ingress arrives — main's `ota_mesh` mesh-announce
+/// path, at task #8 — it will have its own frame parsing and CANNOT reuse
+/// `handle_announce`, which expects an MQTT payload. The obvious failure then is a
+/// mesh ingress that parses its frame and queues directly, silently skipping the
+/// monotonic gate, the pre-write-refusal memory and the rolled-back-build memory —
+/// so a refused mesh build re-queues forever on the mesh path, which is exactly the
+/// loop those memories exist to stop, just on the transport they do not cover yet.
+///
+/// Keeping the checks in the caller would make that a thing to REMEMBER. Putting
+/// them where the queue is makes it a thing that CANNOT BE FORGOTTEN: a new ingress
+/// must call this, because the alternative is private. Credit to
+/// debug-watch-network-gaps, who identified the mesh-path gap during task-#8 prep;
+/// this converts their merge-watch item into an invariant.
+///
+/// ⚠️ If you add an ingress, parse in your own function and finish HERE. Do not
+/// touch `PENDING_ANNOUNCE` directly, and do not re-implement the checks — a second
+/// copy is a second thing to drift.
+fn queue_announce(build: u64, url: Option<String<ANNOUNCE_URL_CAP>>) {
+    println!("[OTA] announce accepted (build {build} > running {})", BUILD_EPOCH);
+    CURRENT_BUILD.lock(|cell| *cell.borrow_mut() = build);
+    PENDING_ANNOUNCE.lock(|cell| cell.borrow_mut().replace(Announce { build, url }));
+}
+
+/// Every reason an announce may be refused, in one place, for ingresses that parse
+/// their own frames (the mesh path at task #8) and cannot reuse
+/// [`handle_announce`]'s MQTT payload handling.
+///
+/// Returns `Some(reason)` to refuse — the caller must NOT queue. Logging is done
+/// here so both transports report refusals identically and a capture cannot tell
+/// which ingress refused only by wording.
+///
+/// A new ingress should be exactly: parse -> `announce_refusal(build)` -> if `None`,
+/// `queue_announce(build, url)`.
+pub fn announce_refusal(build: u64) -> Option<&'static str> {
+    if build <= BUILD_EPOCH {
+        println!("[OTA] announce rejected (build {build} <= running {})", BUILD_EPOCH);
+        return Some("not newer than the running build");
+    }
+    if build == LAST_REFUSED_BUILD.lock(|cell| *cell.borrow()) {
         println!(
             "[OTA] announce rejected (build {build} was refused by a pre-write check; \
              clear or replace the retained announce)"
         );
-        return;
+        return Some("refused by a pre-write check");
     }
-    println!("[OTA] announce accepted (build {build} > running {})", BUILD_EPOCH);
-    CURRENT_BUILD.lock(|cell| *cell.borrow_mut() = build);
-    PENDING_ANNOUNCE.lock(|cell| cell.borrow_mut().replace(Announce { build, url }));
+    if let Some(r) = crate::net::ota_rollback::read_retained() {
+        if r.rolled_back_build != 0 && build == r.rolled_back_build {
+            println!(
+                "[OTA] announce rejected (build {build} was ROLLED BACK after failing its \
+                 boot try; power-cycle to retry it, or publish a fixed build)"
+            );
+            return Some("rolled back after failing its boot try");
+        }
+    }
+    None
 }
 
 /// Take the pending accepted announce, if any (clears it). Polled by main.rs.
@@ -436,6 +492,40 @@ async fn run(
                     break 'net Err("refused: not an esp app image (bad magic)");
                 }
                 hasher.update(&chunk[..chunk_len]);
+                // ⚠️ The magic byte alone does NOT identify the chip, and with a
+                // second board in the fleet that stopped being academic: a C6
+                // app image and a C5 app image BOTH start 0xE9 (verified on real
+                // images — `xxd -l 16`). So pushing the wrong arm's image passed
+                // every pre-write check, got written to the inactive slot, and
+                // was only caught by the BOOTLOADER on the next boot — costing a
+                // full download, a failed boot and a rollback to discover a
+                // mistake that is visible in byte 12.
+                //
+                // The esp-idf image header carries `chip_id` as a LE u16 at
+                // bytes 12..14. Measured, not recalled: **C6 = 0x000D, C5 =
+                // 0x0017.** Refusing here is what makes "refuse BEFORE writing"
+                // true for the wrong-chip case, not just for a non-ESP payload.
+                //
+                // `refused:` PREFIX, matching its siblings above: net_task reads
+                // `e.starts_with("refused:")`, so a parenthetical suffix would be
+                // invisible to the classifier and this — the most permanently
+                // unretryable verdict there is, since identical bytes can never
+                // become correct for different silicon — would be retried and
+                // its retained announce re-queued forever. The chip ids are NOT
+                // in the string and cannot be (`&'static str`); they go to the
+                // println! above. The string is a VERDICT the classifier reads,
+                // the log line is the EVIDENCE a human reads.
+                if flashed == 0 && chunk_len >= 14 {
+                    let img_chip = u16::from_le_bytes([chunk[12], chunk[13]]);
+                    if img_chip != crate::board::ESP_IMAGE_CHIP_ID {
+                        println!(
+                            "[OTA] chip mismatch: image chip_id 0x{:04X}, this board 0x{:04X}",
+                            img_chip,
+                            crate::board::ESP_IMAGE_CHIP_ID
+                        );
+                        break 'net Err("refused: chip mismatch");
+                    }
+                }
                 {
                     // One 4 KB sector per lock: a concurrent config save waits at
                     // most one program cycle, never the whole download.
@@ -502,19 +592,38 @@ async fn run(
     Ok(())
 }
 
-/// Rollback-safety: confirm the running image is healthy so the bootloader keeps
-/// it. A freshly-OTA'd slot is staged as [`OtaImageState::New`]; when the
-/// bootloader has auto-rollback enabled it flips that to
-/// [`OtaImageState::PendingVerify`] on first boot. If the app never transitions
-/// that to [`OtaImageState::Valid`], the bootloader reverts to the previous slot
-/// on the next boot (and marks the unconfirmed slot `Aborted`). So a good image
-/// only *sticks* once this is called — and a bricked one that never reaches this
-/// call auto-rolls-back. Call it once the app has proven itself healthy
-/// (peripherals up + the main loop running for a few seconds).
+/// Confirm the running image healthy by writing [`OtaImageState::Valid`].
 ///
-/// Transitions both `New` and `PendingVerify` -> `Valid` so the confirm is
-/// correct whether or not the bootloader was built with auto-rollback (with it
-/// off the state stays `New`; marking it valid is harmless and forward-safe).
+/// # 🔴 THIS BOARD HAS NO BOOTLOADER ROLLBACK. MEASURED, 2026-08-27 (acceptance 5.9)
+///
+/// The doc that stood here described auto-rollback as a working safety net — a
+/// fresh slot staged `New`, flipped to `PendingVerify` on first boot, reverted if
+/// the app never marked it `Valid`. **None of that happens on this board**, and the
+/// belief was load-bearing: it was the stated reason a bad OTA was survivable.
+///
+/// The bench ran the full cycle. rollback3 was announced, fetched (3.4 MB), staged,
+/// and booted from `ota_1`, where it panicked at t+5 s exactly as designed. The
+/// bootloader then **booted `ota_1` again**, and again, logging
+/// `otadata requests Ok(Ota1), state Ok(New)` every cycle. The on-flash second
+/// stage (espflash-bundled *ESP-IDF v5.5.1-838-gd66ebb86d2e*) is built **without**
+/// `BOOTLOADER_APP_ROLLBACK_ENABLE`, so `New`/`PendingVerify` carry no meaning for
+/// it: it boots whatever slot otadata requests and ignores the state field
+/// entirely. The board sat in a permanent panic loop until otadata was erased by
+/// hand over serial.
+///
+/// So **this function currently writes a state that nothing reads.** It is the
+/// unread-constant disease one layer down: not a value no code consumes, but a
+/// value no *bootloader* consumes — and unlike a dead constant, the compiler
+/// cannot warn about it, and its absence is invisible until the day it was
+/// supposed to save you.
+///
+/// It is kept, not deleted, for two reasons: it is correct and forward-safe if the
+/// bootloader is ever replaced with a rollback-enabled build, and the app-level
+/// gate that must now provide rollback (see [`crate::net::ota_http`] module docs /
+/// the `rollback_gate` design) uses exactly these states as its own bookkeeping.
+/// **Do not treat a successful call as evidence the image can be rolled back.**
+///
+/// Transitions both `New` and `PendingVerify` -> `Valid`.
 ///
 /// Returns `Ok(true)` if it just marked the slot valid, `Ok(false)` if there was
 /// nothing to do (already `Valid`/`Invalid`, or a factory layout with no
@@ -546,6 +655,99 @@ pub fn mark_valid_if_pending(
         }
         _ => Ok(false),
     }
+}
+
+/// Would rolling back land on a bootable image? — **hole 3 of the rollback gate.**
+///
+/// Returns `(target_slot, bootable)`. The caller must **refuse to flip** when
+/// `bootable` is false.
+///
+/// # Why this must exist before any flipping code
+///
+/// This board's bootloader has no rollback (see [`mark_valid_if_pending`]), so the
+/// app has to perform it — and an app-level rollback that flips to "the other slot"
+/// on faith can flip into a **blank or garbage partition.**
+///
+/// That is strictly worse than the bad image it is rescuing you from. A panicking
+/// image still reboots and still prints, so it is recoverable over serial and it
+/// keeps announcing itself. A slot with no valid app gives a ROM-stage hang with no
+/// app at all — on a chip whose software reset *already* hangs in ROM (see
+/// `armed_reset` in panic_reboot.rs). **The rollback would brick harder than the
+/// fault.** The honest hierarchy is: *bad image that loops* > *no image at all*.
+///
+/// Not hypothetical: `#55` records that after `#50`'s re-partition, stale otadata
+/// claimed `Ota1, Valid` while `ota_1` was **empty**.
+///
+/// # How it avoids repeating that mistake
+///
+/// The running slot comes from [`partitions::PartitionTable::booted_partition`],
+/// which reads the **MMU** — which physical flash page the CPU is executing from.
+/// That is a boot *fact*. otadata is a boot *request*, and believing it is exactly
+/// what bricked the watch in `#55` (a download streamed over the running image).
+///
+/// The header checks are the same pair the download path uses and the same pair
+/// acceptance 5.8 proved on the bench: magic `0xE9`, then `chip_id` as a LE `u16` at
+/// bytes 12..14 against [`crate::board::ESP_IMAGE_CHIP_ID`]. Magic alone is not
+/// enough — a C6 and a C5 app image both start `0xE9`, which is the whole reason the
+/// chip gate exists. An erased slot reads `0xFF` and fails the magic check.
+pub fn rollback_target_is_bootable(
+    flash: &mut impl Storage,
+) -> Result<(AppPartitionSubType, bool), &'static str> {
+    let mut pt_mem = vec![0u8; partitions::PARTITION_TABLE_MAX_LEN];
+    let pt = partitions::read_partition_table(flash, &mut pt_mem)
+        .map_err(|_| "partition table read failed")?;
+
+    // MMU, not otadata — see above.
+    let booted = pt
+        .booted_partition()
+        .map_err(|_| "booted-slot probe failed")?
+        .ok_or("booted slot not in partition table")?;
+    let current = match booted.partition_type() {
+        PartitionType::App(sub) => sub,
+        _ => return Err("booted partition is not an app slot"),
+    };
+    let target = match current {
+        AppPartitionSubType::Ota0 | AppPartitionSubType::Factory => AppPartitionSubType::Ota1,
+        AppPartitionSubType::Ota1 => AppPartitionSubType::Ota0,
+        _ => return Err("unexpected boot slot"),
+    };
+
+    let Some(entry) = pt
+        .find_partition(PartitionType::App(target))
+        .map_err(|_| "partition table scan failed")?
+    else {
+        println!("[ROLLBACK] target {target:?} is not in the partition table - refusing");
+        return Ok((target, false));
+    };
+
+    let mut header = [0u8; 16];
+    let mut region = entry.as_embedded_storage(flash);
+    if embedded_storage::ReadStorage::read(&mut region, 0, &mut header).is_err() {
+        println!("[ROLLBACK] target {target:?} header unreadable - refusing");
+        return Ok((target, false));
+    }
+
+    if header[0] != 0xE9 {
+        // 0xFF here means an erased slot; anything else means not an app image.
+        println!(
+            "[ROLLBACK] target {target:?} magic 0x{:02X} != 0xE9 (erased or not an app image) - refusing",
+            header[0]
+        );
+        return Ok((target, false));
+    }
+
+    let img_chip = u16::from_le_bytes([header[12], header[13]]);
+    if img_chip != crate::board::ESP_IMAGE_CHIP_ID {
+        println!(
+            "[ROLLBACK] target {target:?} chip_id 0x{:04X} != this board 0x{:04X} - refusing",
+            img_chip,
+            crate::board::ESP_IMAGE_CHIP_ID
+        );
+        return Ok((target, false));
+    }
+
+    println!("[ROLLBACK] target {target:?} looks bootable (magic 0xE9, chip 0x{img_chip:04X})");
+    Ok((target, true))
 }
 
 /// `http://a.b.c.d[:port][/path]` -> (addr, port, host, path). IPv4 only.

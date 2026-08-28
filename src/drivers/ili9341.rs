@@ -174,6 +174,27 @@ impl<'d> Ili9341Display<'d> {
         &mut self.bus
     }
 
+    // Pixel-stream forwarders (gating's `BoardFlusher` seam). These let the
+    // flusher say `display.begin_pixels()` directly, matching Co5300Display and
+    // St7789Display, while `bus_mut()` above stays for the `write_pixels`
+    // spelling. Both call shapes work.
+
+    /// Begin one raw pixel stream into the current window.
+    pub fn begin_pixels(&mut self) {
+        self.bus.begin_pixels();
+    }
+
+    /// Push **logical** RGB565 pixels into the open stream. The panel byte-order
+    /// swap happens in `SharedSpiBus::stream_pixels`, next to the panel.
+    pub fn push_pixels(&mut self, pixels: &[u16]) {
+        self.bus.stream_pixels(pixels);
+    }
+
+    /// Close a pixel stream. Safe to omit; calling it is tidier.
+    pub fn end_pixels(&mut self) {
+        self.bus.end_pixels();
+    }
+
     /// Real PWM dim (#482). 0 = duty 0 (hard off — no floor can turn "off"
     /// into ON); otherwise the UI byte maps through a gamma-squared curve so
     /// AOD's 0x18 is a genuine glow, not full brightness.

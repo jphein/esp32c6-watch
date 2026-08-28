@@ -75,6 +75,18 @@ pub mod ui {
     pub const SHADE_CARD_H: u16 = 60;
     pub const SHADE_CARD_PITCH: u16 = 66;
     pub const SHADE_CARDS: usize = 3;
+
+    // Navigation geometry (gating's shared shell needs these on every board).
+    // The S3 CYD is 320x240 landscape, the same panel geometry as the CYD-C5,
+    // so it carries the C5's values. SLIDER_BAND/HUB_SLIDER_BAND are retired on
+    // this panel (empty `1..=0` range), same reasoning as the C5.
+    pub const EDGE_TOP_Y: u16 = 44;
+    pub const EDGE_BOTTOM_Y: u16 = 214;
+    pub const HOLD_SLOP_PX: u16 = 18;
+    pub const LAUNCHER_PAGE_SLOTS: usize = 8;
+    pub const SETTINGS_PAGE_COUNT: i32 = 5;
+    pub const SLIDER_BAND: core::ops::RangeInclusive<u16> = 1..=0;
+    pub const HUB_SLIDER_BAND: core::ops::RangeInclusive<u16> = 1..=0;
 }
 
 // === Board identity for the UI (Luna's §1d — BOARD-FACT retirement) ===
@@ -83,6 +95,17 @@ pub mod ui {
 // hardcodes a board fact again (the chip-text line was wrong TWICE that way).
 pub const CHIP_NAME: &str = "ESP32-S3";
 pub const MEM_SUMMARY: &str = "8 MB PSRAM \u{00b7} 16 MB flash";
+pub const BANNER: &str = "S3 CYD";
+/// Backlight duty floor. ⚠️ UNVERIFIED — pending S3 glass check. Set conservatively
+/// to the C6's 0x10 (a too-low floor on a panel that latches off dark reads as
+/// bricked; too-high is merely dim). The S3 owner lowers it with panel evidence.
+pub const BRIGHTNESS_FLOOR: u8 = 0x10;
+/// Renderer flush strip height. The S3 uses TwoLineFlusher (grep-measured: main
+/// constructs it unconditionally), so 2 — checked by the slint_platform const assert
+/// `FLUSH_STRIP_LINES == BoardFlusher::LINES`.
+pub const FLUSH_STRIP_LINES: usize = 2;
+/// 8 MB octal PSRAM, registered as External at region 0 (has-psram is ON for the S3).
+pub const PSRAM_BYTES: usize = 8 * 1024 * 1024;
 /// LEDC exists on this chip (board_es3c28p.rs: PIN_LCD_BACKLIGHT 45, active high).
 /// The watch's LEDC driver is NOT written yet — this is the hardware fact; the
 /// driver catching up is tracked bring-up work.

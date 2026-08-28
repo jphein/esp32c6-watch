@@ -6,7 +6,7 @@ exclude = ["crates/i-slint-renderer-software"]
 
 [package]
 name = "esp32c6-watch"
-version = "0.12.1"
+version = "0.12.2"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -18,6 +18,12 @@ path = "./src/main.rs"
 [[bin]]
 name = "slint-demo"
 path = "./src/bin/slint_demo.rs"
+# C6-ONLY (#cyd-c5). This demo hand-rolls its own bring-up against the CO5300 +
+# FT3168 — it declares a hand-picked module subtree rather than using the crate's,
+# so it does not see the board seam at all. Porting it to a second panel would be
+# pure churn for a demo. `required-features` skips the binary on other boards
+# instead, which is the honest statement: it targets the C6 AMOLED.
+required-features = ["board-waveshare-c6"]
 
 [features]
 # `debug-console` is OPT-IN (NOT default): it disables AOD light-sleep and reads
@@ -49,13 +55,61 @@ board-waveshare-c6 = [
     "esp-storage/esp32c6", "esp-bootloader-esp-idf/esp32c6",
     "esp-println/esp32c6", "esp-backtrace/esp32c6",
     "has-pmu", "has-imu", "has-audio-out", "has-audio-in", "has-cap-touch",
-    "has-die-temp", "has-light-sleep", "mesh-ota",
+    "has-die-temp", "has-light-sleep", "has-ble", "mesh-ota",
 ]
 board-cyd-c5 = [
     "esp-hal/esp32c5", "esp-rtos/esp32c5", "esp-radio/esp32c5",
     "esp-storage/esp32c5", "esp-bootloader-esp-idf/esp32c5",
     "esp-println/esp32c5", "esp-backtrace/esp32c5",
     "mesh-ota",
+    "has-5ghz-wifi",
+    # DIAGNOSTIC, carried deliberately (image 8). Not a capability — a live
+    # investigation. Listed HERE rather than passed as `--features` because
+    # tools/ota_push.sh documents that forgetting `--features` silently REMOVES
+    # an opt-in feature from the next push; an investigation that evaporates on
+    # the first routine OTA cannot answer the question it was cut for. Delete
+    # this line (and the block at the end of drivers/xpt2046.rs) when the swipe
+    # question is answered.
+    "touch-telemetry",
+    # SELF-VERIFICATION, and listed HERE for the same reason `touch-telemetry` is
+    # — the reasoning above applies with more force, not less.
+    #
+    # JP's directive: "stop waiting for me on anything you should be testing
+    # yourself." `tools/ui_test.py` drives synthetic taps/swipes through the real
+    # touch path and reads back per-frame render durations, so an image can be
+    # asserted PASS/FAIL before a human ever wears it. That only works if the
+    # console is IN the image.
+    #
+    # ★ IT ALREADY DROPPED OUT ONCE, SILENTLY, MID-CAMPAIGN. This is not a
+    # hypothetical risk — it is a measured incident, and it is why the flag lives
+    # here instead of on the command line. `strings <elf> | grep -c DBGCON`, run
+    # over the preserved artifacts:
+    #
+    #     img9dbg  15     img10d 15     img10f 15     img10h 15     img10i 15
+    #     img11     0     img12   0     img13   0     img14   0
+    #
+    # It was present for five images and vanished at the **img11 rebuild** — the
+    # build where `boot-radio-off` was removed and the `--features` line was
+    # retyped from scratch. Nobody noticed for FOUR images. It surfaced only when
+    # someone tried to drive the board and got silence, and even then the first
+    # diagnosis blamed the transport, because a healthy log stream on the cable
+    # reads as "the console is fine".
+    #
+    # (An earlier version of this comment claimed the console had never been in
+    # ANY image of the series. That was wrong — measured on two artifacts and
+    # generalised to ten — and it made the case for this change WEAKER by turning
+    # a real incident into a counterfactual.)
+    #
+    # A self-test that can silently drop out is WORSE than none: the next green run
+    # gets trusted while testing a binary that cannot be driven at all. An
+    # investigation that evaporates cannot answer the question it was cut for; a
+    # verification that evaporates lies about one.
+    #
+    # Costs, both checked rather than assumed: it disables AOD light-sleep (moot
+    # here — this board does not declare `has-light-sleep`, so AOD already uses a
+    # plain timer wait) and it pulls `embedded-io-async`, which the UART0 reader
+    # needs anyway.
+    "debug-console",
 ]
 # ES3C28P "Hosyond 2.8in" ESP32-S3 CYD — smol node 162 (eldritch-insignia).
 # Xtensa: builds ONLY with the espup toolchain (+esp) against
@@ -154,6 +208,67 @@ has-light-sleep = []
 # Set it on precisely the boards whose `main()` arm registers a region, and gate
 # the registration on it too, so the two cannot drift apart.
 has-psram = []
+# BLE host stack (trouble-host + the NimBLE controller blob). A CAPABILITY rather
+# than a chip fact: the C5 has BLE silicon, but `BleConnector::new` costs ~29.5 KB
+# of heap UNCONDITIONALLY at boot — before `watch_cfg` is even loaded, so it
+# cannot consult the runtime toggle — and the C5 does not have 29.5 KB to spend
+# on a radio that boots off. Turn this on for the CYD once radio init moves after
+# config load and can be made lazy.
+has-ble = []
+# Dual-band radio (2.4 + 5 GHz). The C5 has it; the C6 does not. It exists to be
+# PINNED OFF: esp-radio's `BandMode` defaults to `Auto` on 5 GHz-capable silicon,
+# and the smol mesh is ESP-NOW on a 2.4 GHz channel — so a station that wanders
+# onto a 5 GHz leg leaves the mesh and lands where the C3/C6 fleet cannot follow.
+# See `set_sta_config` in src/net/net_task.rs.
+has-5ghz-wifi = []
+# External SPI RAM wired to the MSPI bus. The C5 module carries 8 MB; the C6
+# board has none (see the header comment in src/main.rs).
+#
+# This gates TWO things that must stay in lockstep, which is the whole reason it
+# is a capability and not an inline `#[cfg(feature = "board-cyd-c5")]`:
+#
+#   1. the `psram_allocator!` registration in `main()`, and
+#   2. `RGN_MAIN`/`RGN_RECL` — the INDICES the heap logs read.
+#
+# Registering a third region shifts the internal pools one slot along in
+# `HEAP.stats().region_stats`, so a board that gains PSRAM without moving those
+# indices keeps printing `main=`/`recl=` against the wrong regions. That failure
+# is silent and it corrupts the exact telemetry a PSRAM image exists to produce.
+# One flag, both sites, no way to move one without the other.
+#
+# ⚠️ NOT a licence to allocate DMA buffers from the heap: C5 DMA cannot reach
+# PSRAM under esp-hal 1.1.x. The display's buffers come from `dma_buffers!`
+# (static, internal) and every heap-side pixel slice is re-staged through
+# `SharedSpiBus::stage` before the transfer — see the note at
+# src/drivers/spi_bus.rs:342, which is now load-bearing for more than byte order.
+
+# ---------------------------------------------------------------------------
+# DIAGNOSTICS. Not capabilities — capabilities describe a board and are
+# permanent; these describe an open QUESTION and are meant to be deleted.
+# ---------------------------------------------------------------------------
+# Per-gesture touch accounting on the XPT2046, one line per lift ([TOUCH-DBG]).
+# Open question: most of JP's CYD swipes register as taps. Suspect is sampling
+# starvation (a 61.4 ms full-frame paint swallowing a fast swipe), NOT the
+# pressure gate — so this must NOT be read as licence to tune
+# TOUCH_PRESSURE_THRESHOLD or SWIPE_MIN_*. It rides along with the span-run
+# flusher (83c8491) precisely so the fix can be CONFIRMED from ordinary use
+# instead of argued about. Costs nothing when off (ZST + empty methods).
+touch-telemetry = []
+# Suppress the BOOT WiFi auto-connect. EMERGENCY MEASURE for the deterministic
+# boot-crash loop (Slint dep-node alloc dies at properties.rs:63 during the
+# WiFi-connect heap squeeze, ~15-25 s after every boot). Gives a board that holds
+# uptime so the bench is usable while the region-architecture work is done
+# properly.
+#
+# ★ NOT listed in any board feature, and that is the opposite call from
+# `touch-telemetry` above — deliberately. Telemetry had to survive a forgotten
+# `--features` because an investigation that evaporates answers nothing. This one
+# must EVAPORATE by default: a radio silently staying off in a later image would
+# be a worse bug than the one it works around. Pass it explicitly or don't get it.
+#
+# Costs no OTA on the image that carries it (no radio), which is acceptable only
+# because flashing goes through the serial guard anyway.
+boot-radio-off = []
 
 debug-console = ["dep:embedded-io-async"]
 # `tts` (read notifications aloud) is now ON BY DEFAULT — see `default` above.
@@ -411,3 +526,64 @@ codegen-units = 1       # LLVM can perform better optimizations using a single t
 debug = 2               # prefer slower builds but better debugging experience
 lto = 'fat'
 opt-level = 's'
+
+# ---------------------------------------------------------------------------
+# THE RASTERISER IS NOT A SIZE PROBLEM. It is the whole latency budget.
+# ---------------------------------------------------------------------------
+# MEASURED with [RENDER-DBG] dt on image 10e (26.67 MHz, 0.600 us/pixel exact):
+#
+#   page-turn hard cut   230 lines / 2 spans   -> 209 ms   (wire 44 ms = 21%)
+#   partial repaint      244 lines / 18 spans  -> 131 ms
+#   partial repaint      132 lines / 2 spans   ->  83 ms
+#
+# So 65-80% of every paint is RENDER CPU — software rasterisation on a 240 MHz
+# RV32IMAC with no FPU — and only ~21% is wire. Two corollaries settled the same
+# measurement: window setups cost ~nothing (218 spans vs 18 spans are
+# statistically indistinguishable, so no region-merge is worth doing), and the
+# 20 -> 26 MHz clock bump could only ever buy 1.33x of that 21% = ~5-6% end to
+# end, which is why it did not move the felt latency.
+#
+# And the whole time, the tight per-pixel loops were compiled with `-Os`. Size
+# optimisation is the single worst trade for a scalar rasteriser: it gives up
+# unrolling, inlining and strength reduction in exactly the loops that ARE the
+# 65-80%. Nothing had ever overridden it — there were no per-package profiles in
+# this manifest at all.
+#
+# ★ CROSS-TARGET SAFETY, checked before landing rather than after (smol#409,
+# targets/s3-cyd/PORT-SCOPING.md §6.1): the S3's Xtensa arm has an opt-level
+# constraint, and its resolution is the opposite of a blocker here —
+#   "opt-level = 2 (or 3) under fat LTO links; the size-optimising levels (s, z)
+#    are what provoke the scavenger crash"
+# So 3 is documented-safe on Xtensa, and `s` — what we were using — is the level
+# that CRASHES it. The S3 escapes via `CARGO_PROFILE_RELEASE_OPT_LEVEL=2`, an env
+# override of the profile DEFAULT; per-package entries are a different key and
+# survive it, so an S3 build gets these two crates at 3, which #409 permits. Its
+# rule "never the shared global profile" is honoured: the global stays 's'.
+#
+# ⚠️ MANIFEST-GLOBAL, so this changes the C6 arm's codegen too. Not a behaviour
+# change, but the C6 is a shipped product and its lane keeps a veto.
+#
+# ★ AND THE SIZE WENT DOWN, which is the opposite of what I predicted here before
+# measuring. C5 app image: 3,517,280 -> 3,423,856 B, **-93,424 B (-2.7%)**. Under
+# fat LTO, `-O3`'s aggressive inlining exposes cross-crate constant folding and
+# dead-code elimination that `-Os` was itself preventing; `-Os` optimises each
+# function for size and can thereby forgo the inlining that would have deleted
+# whole call graphs. So the size/speed trade this override was written to justify
+# does not exist on this codebase — it is faster AND smaller. Measured, not
+# argued: the prediction in this very comment was wrong and is left visible
+# rather than quietly deleted.
+[profile.release.package.i-slint-renderer-software]
+opt-level = 3
+[profile.release.package.i-slint-core]
+opt-level = 3
+# DEFERRED, deliberately not done in image 8: a `[profile.diagnostic]` inheriting
+# release with `debug-assertions = true`, to catch overflow/slicing faults on the
+# bench instead of as a silent wrong pixel.
+#
+# The condition it is waiting on — write it down, because nothing re-examines a
+# deferral once its premise moves: after BLE gating the C5 sits on a 112 KB pool
+# with a measured stack-floor margin of +14,632 B. debug-assertions changes both
+# code size and stack depth, so turning it on INVALIDATES that margin and every
+# soak number taken against it. Restructuring profiles mid-image would mean the
+# image under test is not the image that was measured. Do it as its own change,
+# with its own floor measurement — not as a rider.
