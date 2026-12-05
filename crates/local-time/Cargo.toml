@@ -1,0 +1,10 @@
+[package]
+name = "local-time"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Pure no_std local time: POSIX TZ rules, an IANA zone table generated from tzdata, and ip-api.com zone lookup. Host-unit-testable; no esp-hal deps."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+heapless = "0.9"
