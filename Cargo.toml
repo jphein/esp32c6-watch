@@ -340,6 +340,7 @@ u8g2-fonts = "0.8.0"
 flash-guard = { path = "crates/flash-guard" }
 wled-wizmote = { path = "crates/wled-wizmote" }
 rssi = { path = "crates/rssi" }
+fb-palette = { path = "crates/fb-palette" }
 # #108: the roamer's lease deadline, post-lease reachability verdict and BSSID quarantine (pure, host-tested).
 roam-guard = { path = "crates/roam-guard" }
 hunt = { path = "crates/hunt" }
