@@ -82,29 +82,12 @@ async fn fetch_inner(stack: Stack<'static>) -> Result<Weather, &'static str> {
     req.extend_from_slice(b" HTTP/1.0\r\nHost: ").map_err(|_| "req too large")?;
     req.extend_from_slice(HOST.as_bytes()).map_err(|_| "req too large")?;
     req.extend_from_slice(b"\r\n\r\n").map_err(|_| "req too large")?;
-    write_all(&mut socket, &req).await?;
+    super::http::write_all(&mut socket, &req).await?;
 
     // Headers + JSON body comfortably fit in 1.5KB; anything past that is
     // ignored (both keys appear early in the body).
     let mut resp = [0u8; 1536];
-    let mut filled = 0;
-    loop {
-        match socket.read(&mut resp[filled..]).await {
-            Ok(0) => break,
-            Ok(n) => {
-                filled += n;
-                if filled == resp.len() {
-                    break;
-                }
-            }
-            Err(_) => {
-                if filled == 0 {
-                    return Err("tcp read");
-                }
-                break; // parse whatever we already have
-            }
-        }
-    }
+    let filled = super::http::read_to_end(&mut socket, &mut resp).await?;
     let resp = &resp[..filled];
 
     if !resp.starts_with(b"HTTP/1.0 200") && !resp.starts_with(b"HTTP/1.1 200") {
@@ -171,15 +154,4 @@ fn parse_rounded(s: &[u8]) -> Option<i32> {
 /// Naive substring search (haystack is ~1.5KB, run once per WiFi window).
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
-}
-
-async fn write_all(socket: &mut TcpSocket<'_>, mut buf: &[u8]) -> Result<(), &'static str> {
-    while !buf.is_empty() {
-        match socket.write(buf).await {
-            Ok(0) => return Err("tcp write: connection closed"),
-            Ok(n) => buf = &buf[n..],
-            Err(_) => return Err("tcp write"),
-        }
-    }
-    Ok(())
 }

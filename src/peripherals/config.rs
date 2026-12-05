@@ -68,6 +68,12 @@ const REC_LEN_V6: usize = 6 + 1 + 1 + 1 + 32 + 1 + 64 + 1 + 1 + 1 + 1 + 1 + 1 + 
 const MAGIC_V7: [u8; 6] = *b"SWCFG7";
 const REC_LEN_V7: usize = REC_LEN_V6 + 1;
 
+const MAGIC_V8: [u8; 6] = *b"SWCFG8";
+const REC_LEN_V8: usize = REC_LEN_V7 + 1 + local_time::RULE_MAX;
+const TZ_LEN_AT: usize = 117;
+const TZ_AT: usize = TZ_LEN_AT + 1;
+const _: () = assert!(TZ_AT + local_time::RULE_MAX == REC_LEN_V8 - 2);
+
 /// Volume byte (offset 111, v6): step level is the low nibble; bit 4 is mute.
 const VOL_LEVEL_MASK: u8 = 0x0F;
 const VOL_MUTED_BIT: u8 = 0x10;
@@ -201,6 +207,7 @@ pub struct WatchConfig {
     pub pwron_long: ButtonAction,
     /// Read notifications aloud (#read-aloud, v7). Defaults to on-demand.
     pub speak: SpeakMode,
+    pub tz_rule: local_time::Rule,
 }
 
 impl Default for WatchConfig {
@@ -231,6 +238,7 @@ impl Default for WatchConfig {
             pwron_long: ButtonAction::PowerMenu,
             // On-demand, not Auto — see SpeakMode's docs for why.
             speak: SpeakMode::OnDemand,
+            tz_rule: local_time::Rule::try_from(local_time::DEFAULT_RULE).unwrap_or_default(),
         }
     }
 }
@@ -291,25 +299,28 @@ pub fn load(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
 }
 
 fn load_slot(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
-    let mut buf = [0u8; REC_LEN_V7];
+    let mut buf = [0u8; REC_LEN_V8];
     flash.read(offset, &mut buf).ok()?;
     // v2plus = has default_page + units (v2+); v3plus = also the theme byte;
     // v4plus = also the radios flags byte; v5plus = also the mic-gain byte;
-    // v6plus = also the volume + button-map bytes; v7 = also the speak byte.
-    let (rec_len, v2plus, v3plus, v4plus, v5plus, v6plus, v7) = if buf[..6] == MAGIC_V7 {
-        (REC_LEN_V7, true, true, true, true, true, true)
+    // v6plus = also the volume + button-map bytes; v7plus = also the speak byte;
+    // v8 = also the time-zone rule.
+    let (rec_len, v2plus, v3plus, v4plus, v5plus, v6plus, v7plus, v8) = if buf[..6] == MAGIC_V8 {
+        (REC_LEN_V8, true, true, true, true, true, true, true)
+    } else if buf[..6] == MAGIC_V7 {
+        (REC_LEN_V7, true, true, true, true, true, true, false)
     } else if buf[..6] == MAGIC_V6 {
-        (REC_LEN_V6, true, true, true, true, true, false)
+        (REC_LEN_V6, true, true, true, true, true, false, false)
     } else if buf[..6] == MAGIC_V5 {
-        (REC_LEN_V5, true, true, true, true, false, false)
+        (REC_LEN_V5, true, true, true, true, false, false, false)
     } else if buf[..6] == MAGIC_V4 {
-        (REC_LEN_V4, true, true, true, false, false, false)
+        (REC_LEN_V4, true, true, true, false, false, false, false)
     } else if buf[..6] == MAGIC_V3 {
-        (REC_LEN_V3, true, true, false, false, false, false)
+        (REC_LEN_V3, true, true, false, false, false, false, false)
     } else if buf[..6] == MAGIC_V2 {
-        (REC_LEN_V2, true, false, false, false, false, false)
+        (REC_LEN_V2, true, false, false, false, false, false, false)
     } else if buf[..6] == MAGIC_V1 {
-        (REC_LEN_V1, false, false, false, false, false, false)
+        (REC_LEN_V1, false, false, false, false, false, false, false)
     } else {
         return None;
     };
@@ -385,7 +396,16 @@ fn load_slot(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
     };
     // v7: read-aloud mode. Pre-v7 records take the default (on-demand) so an
     // OTA can never turn a quiet watch into a talking one.
-    let speak = if v7 { SpeakMode::from_u8(buf[116]) } else { defaults.speak };
+    let speak = if v7plus { SpeakMode::from_u8(buf[116]) } else { defaults.speak };
+    let tz_rule = v8
+        .then(|| {
+            let len = usize::from(buf[TZ_LEN_AT]).min(local_time::RULE_MAX);
+            core::str::from_utf8(&buf[TZ_AT..TZ_AT + len]).ok()
+        })
+        .flatten()
+        .and_then(|s| local_time::Rule::try_from(s).ok())
+        .filter(|rule| !rule.is_empty())
+        .unwrap_or_else(|| defaults.tz_rule.clone());
     Some(WatchConfig {
         node_id,
         brightness,
@@ -407,6 +427,7 @@ fn load_slot(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
         pwron_short,
         pwron_long,
         speak,
+        tz_rule,
     })
 }
 
@@ -425,8 +446,8 @@ pub fn save(flash: &mut impl Storage, offset: u32, cfg: &WatchConfig) -> Result<
 }
 
 fn save_slot(flash: &mut impl Storage, offset: u32, cfg: &WatchConfig) -> Result<(), ()> {
-    let mut buf = [0u8; REC_LEN_V7];
-    buf[..6].copy_from_slice(&MAGIC_V7);
+    let mut buf = [0u8; REC_LEN_V8];
+    buf[..6].copy_from_slice(&MAGIC_V8);
     buf[6] = cfg.node_id;
     buf[7] = cfg.brightness;
     let sb = cfg.ssid.as_bytes();
@@ -457,7 +478,10 @@ fn save_slot(flash: &mut impl Storage, offset: u32, cfg: &WatchConfig) -> Result
     buf[115] = cfg.pwron_long.as_u8();
     // Read-aloud mode (offset 116, v7).
     buf[116] = cfg.speak.as_u8();
-    let sum = checksum(&buf[..REC_LEN_V7 - 2]);
-    buf[REC_LEN_V7 - 2..].copy_from_slice(&sum.to_le_bytes());
+    let tz = cfg.tz_rule.as_bytes();
+    buf[TZ_LEN_AT] = tz.len() as u8;
+    buf[TZ_AT..TZ_AT + tz.len()].copy_from_slice(tz);
+    let sum = checksum(&buf[..REC_LEN_V8 - 2]);
+    buf[REC_LEN_V8 - 2..].copy_from_slice(&sum.to_le_bytes());
     flash.write(offset, &buf).map_err(|_| ())
 }

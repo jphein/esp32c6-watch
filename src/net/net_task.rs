@@ -366,6 +366,7 @@ struct Published {
     ntp_unix: Option<u32>,
     /// One-shot: a fresh weather sample (temp_f, code) for the shell.
     weather: Option<(i16, u8)>,
+    tz: Option<local_time::Rule>,
 }
 
 static STATE: BlockingMutex<CriticalSectionRawMutex, RefCell<Published>> =
@@ -374,6 +375,7 @@ static STATE: BlockingMutex<CriticalSectionRawMutex, RefCell<Published>> =
         rows: heapless::Vec::new(),
         ntp_unix: None,
         weather: None,
+        tz: None,
     }));
 
 /// Coalescing wake for the render loop (the STATE_WAKE pattern, v0.8.8):
@@ -394,6 +396,10 @@ pub fn take_ntp_unix() -> Option<u32> {
 /// Take the pending weather sample, if any (one-shot).
 pub fn take_weather() -> Option<(i16, u8)> {
     STATE.lock(|s| s.borrow_mut().weather.take())
+}
+
+pub fn take_tz() -> Option<local_time::Rule> {
+    STATE.lock(|s| s.borrow_mut().tz.take())
 }
 
 /// Read the current scan rows under the lock (used on a `scan_seq` bump).
@@ -508,6 +514,11 @@ fn post_ntp(unix: u32) {
 
 fn post_weather(w: (i16, u8)) {
     STATE.lock(|s| s.borrow_mut().weather = Some(w));
+    NET_WAKE.signal(());
+}
+
+fn post_tz(rule: local_time::Rule) {
+    STATE.lock(|s| s.borrow_mut().tz = Some(rule));
     NET_WAKE.signal(());
 }
 
@@ -1631,6 +1642,9 @@ async fn run_burst(stack: Stack<'static>, st: &mut St) {
             st.burst_since = None;
             post_ntp(unix);
             println!("[NTP] unix={unix} - posted to main (RTC + mesh authority)");
+            if let Some(found) = crate::net::geo_tz::fetch(stack, unix).await {
+                post_tz(found.rule);
+            }
             // MQTT burst to Home Assistant while the window is open.
             // Fire-and-forget, internally bounded (~5 s worst case).
             let batt = crate::peripherals::ble::BATTERY_PERCENT.load(Ordering::Relaxed);
