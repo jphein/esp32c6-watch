@@ -492,8 +492,9 @@ const RGN_RECL: usize = 1;
 /// `main()` — read the sizes THERE, not from a number copied into this comment.
 ///
 /// `need` is a CONSTANT, not a measurement. It is the half-res GAMES framebuffer
-/// footprint — `(410/2) * (502/2)` = 51,455 B, one byte per pixel (RGB332, see
-/// `drivers/framebuffer.rs`) — so it prints the same value on every line. It is
+/// footprint — `framebuffer::BUF_BYTES`, `(410/2) * (502/2)` px at 4 bits per
+/// pixel = 25,728 B (16-colour palette indices, see `drivers/framebuffer.rs`) —
+/// so it prints the same value on every line. It is
 /// a reference mark to compare `main_free` against at a game launch, NOT a live
 /// allocation, and NOT something the normal UI ever asks for: the Slint shell
 /// has no framebuffer at all (it line-streams through a 2-line 1,640 B strip,
@@ -530,7 +531,7 @@ fn log_heap(tag: &str) {
         region_free(RGN_RECL),
         psram_free,
         esp_alloc::HEAP.free(),
-        (410usize / 2) * (502usize / 2),
+        drivers::framebuffer::BUF_BYTES,
     );
     // High-water mark (#75), opt-in via `heap-hooks` -> esp-alloc's
     // `internal-heap-stats`. This is the one number the static census could not
