@@ -1176,14 +1176,11 @@ impl ShellUi {
         ui.set_lp_core_text(slint::format!("{} \u{00b7} {} MHz", state, mhz));
     }
 
-    pub fn set_weather(&self, temp_f: Option<i16>, code: u8) {
+    pub fn set_weather(&self, reading: weather_model::Reading, unit: weather_model::TempUnit) {
         let Some(ui) = self.ui.as_ref() else { return; };
-        match temp_f {
-            Some(t) => {
-                ui.set_weather_text(slint::format!("{}\u{00b0}F {}", t, weather_label(code)))
-            }
-            None => ui.set_weather_text(SharedString::new()),
-        }
+        ui.set_weather_temp(slint::format!("{}", reading.degrees(unit)));
+        ui.set_weather_unit(slint::format!("{}", unit.symbol()));
+        ui.set_weather_label(weather_label(reading.code).into());
     }
 
     pub fn set_brightness_from_raw(&self, raw: u8) {

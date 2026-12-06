@@ -2193,9 +2193,9 @@ async fn main(_spawner: Spawner) -> ! {
     // Last pushed step count, cached so the shell can be re-populated after a
     // scene recreate (the pedometer only polls once a minute).
     let mut last_steps: u32 = 0;
-    // Last weather (temp_f, code), cached for re-push after a scene recreate:
+    // Last weather reading, cached for re-push after a scene recreate:
     // it's fetched only during a WiFi/NTP window, which may be a long way off.
-    let mut last_weather: Option<(i16, u8)> = None;
+    let mut last_weather: Option<weather_model::Reading> = None;
 
     // Initial shell paint so the panel shows a live clock immediately instead of
     // waiting up to a full tick for the first loop render.
@@ -3774,10 +3774,20 @@ async fn main(_spawner: Spawner) -> ! {
             cfg_dirty_at = Some(now);
             println!("[TZ] applied {} - config save queued", watch_cfg.tz_rule);
         }
+        if let Some(unit) = crate::net::net_task::take_temp_unit()
+            .filter(|unit| !watch_cfg.units_temp_manual && *unit != watch_cfg.units_temp)
+        {
+            watch_cfg.units_temp = unit;
+            cfg_dirty_at = Some(now);
+            println!("[UNITS] {:?} from location - config save queued", unit);
+            if let Some(reading) = last_weather {
+                shell.set_weather(reading, unit);
+            }
+        }
         // One-shot weather handoff (fetched in the same burst window).
-        if let Some((temp_f, code)) = crate::net::net_task::take_weather() {
-            last_weather = Some((temp_f, code));
-            shell.set_weather(Some(temp_f), code);
+        if let Some(reading) = crate::net::net_task::take_weather() {
+            last_weather = Some(reading);
+            shell.set_weather(reading, watch_cfg.units_temp);
         }
 
         // OTA rollback-safety: once the app has stayed alive OTA_HEALTHY_UPTIME
@@ -4221,11 +4231,21 @@ async fn main(_spawner: Spawner) -> ! {
                         }
                         // CFG `U`: store + persist (edge-triggered, as above).
                         Some(MeshEvent::CfgUnits { temp_f, clk_24h }) => {
-                            if watch_cfg.units_temp_f != temp_f
+                            let temp = if temp_f {
+                                weather_model::TempUnit::Fahrenheit
+                            } else {
+                                weather_model::TempUnit::Celsius
+                            };
+                            if watch_cfg.units_temp != temp
+                                || !watch_cfg.units_temp_manual
                                 || watch_cfg.units_clk_24h != clk_24h
                             {
-                                watch_cfg.units_temp_f = temp_f;
+                                watch_cfg.units_temp = temp;
+                                watch_cfg.units_temp_manual = true;
                                 watch_cfg.units_clk_24h = clk_24h;
+                                if let Some(reading) = last_weather {
+                                    shell.set_weather(reading, temp);
+                                }
                                 // Deferred (#75): mark dirty; the flush block writes once at a
                                 // quiet moment. An inline erase here can hang the watch.
                                 cfg_dirty_at = Some(now);
@@ -4827,8 +4847,8 @@ async fn main(_spawner: Spawner) -> ! {
                         pwron_short.label(),
                         pwron_long.label(),
                     );
-                    if let Some((t, c)) = last_weather {
-                        shell.set_weather(Some(t), c);
+                    if let Some(reading) = last_weather {
+                        shell.set_weather(reading, watch_cfg.units_temp);
                     }
                     // We only return from a game while awake, so AOD is off; make
                     // it explicit against the fresh scene's default.

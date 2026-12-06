@@ -2251,6 +2251,7 @@ dependencies = [
  "trouble-host",
  "tts-proto",
  "u8g2-fonts",
+ "weather-model",
  "wled-wizmote",
 ]
 
@@ -6770,6 +6771,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc1b4cb0cc549fcf58d7dfc081778139b3d283a081644e833e84682ad71cea24"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "weather-model"
+version = "0.1.0"
+dependencies = [
+ "heapless 0.9.3",
 ]
 
 [[package]]
