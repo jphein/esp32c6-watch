@@ -7,7 +7,9 @@ export component ClockPage {
     in property <string> date-text;
     in property <float> minute-progress;
     in property <int> steps;
-    in property <string> weather-text; // "" when no data
+    in property <string> weather-temp; // "" when no data
+    in property <string> weather-unit;
+    in property <string> weather-label;
     in property <string> cpu-text;     // e.g. "160 MHz"
     in property <bool> gyro-on;
     // parallax offsets (stage-4 polish feeds these; 0 until then)
@@ -81,9 +83,9 @@ export component ClockPage {
     Text {
         x: (parent.width - self.width) / 2;
         y: 376px;
-        text: root.weather-text == ""
+        text: root.weather-temp == ""
             ? "\{root.steps} STEPS"
-            : "\{root.steps} STEPS  \u{00b7}  \{root.weather-text}";
+            : "\{root.steps} STEPS  \u{00b7}  \{root.weather-temp}\u{00b0}\{root.weather-unit} \{root.weather-label}";
         color: Theme.dim;
         font-size: 18px;
         letter-spacing: 2px;
