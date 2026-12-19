@@ -14,9 +14,9 @@ where the MAC fold says 121) is exactly what this override exists for; see
 crates/sigil-id FLEET_NODES.
 
 SECRETS: the PSK is never taken on argv (ps leaks argv). Use --pass-env NAME
-or --pass-file PATH; e.g.  WATCH_PSK="$(bw get password jplovescl)" \\
+or --pass-file PATH; e.g.  WATCH_PSK="$(bw get password <vault item>)" \\
     tools/provision.py --port /dev/ttyACMx --node-id 176 \\
-        --ssid jplovescl --pass-env WATCH_PSK --write
+        --ssid YourNetwork --pass-env WATCH_PSK --write
 
 MQTT broker is NOT in this record — it is a compile-time constant
 (`option_env!("MQTT_BROKER")`, src/net/mqtt_ha.rs) from the build tree's
@@ -25,8 +25,8 @@ gitignored .cargo/config.toml [env]. Provision that at BUILD time.
 ⚠️ PER-SEAT DIVERGENCE TRAP (s3-cyd 2026-08-26): because the broker is
 compile-time, a single firmware image is NOT portable across VLAN seats.
 The broker must be the HA VM leg reachable from the board's OWN VLAN:
-  - C6 (leases VLAN6, 10.0.6.x, family-crossable) -> 10.0.11.110:1883
-  - C5/S3/C3 fleet (lease VLAN8 iot via jplovescl) -> 10.0.8.111:1883
+  - C6 (leases on the family VLAN) -> the broker's family-VLAN leg
+  - C5/S3/C3 fleet (lease on the iot VLAN) -> the broker's iot-VLAN leg
     (the VM is quad-homed; Mosquitto binds 0.0.0.0. iot->family firewall
     allows only :8087 OTA + :21324 cast, NOT 1883 — so the VLAN11 leg is
     UNREACHABLE from an iot-seated board; NTP passed only because UDP

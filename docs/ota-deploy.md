@@ -106,6 +106,17 @@ reboots into the new build).
   and rebuild.
 - Serving the file: any static HTTP server rooted at `/home/jp/watch-ota/` works,
   e.g. `cd /home/jp/watch-ota && python3 -m http.server 8000`.
+- **An image is a credential-bearing artifact (#114).** Every value the build reads
+  with `option_env!` is compiled in as a plain string: `WIFI_SSID`/`WIFI_PASS` (one
+  network, `src/main.rs`), `MQTT_USER`/`MQTT_PASS`, `SCRY_TOKEN`, `OTA_URL`. Anyone
+  who gets `watch.bin` gets those. So:
+  - set exactly ONE network in the build tree's `[env]`; the firmware reads no other,
+    and further networks belong in the on-glass config record (Settings → WiFi or
+    `tools/provision.py`), which never leaves the watch;
+  - serve the image one-shot: start the HTTP server for the update and stop it
+    after, and do not leave copies in shared or synced folders;
+  - before a release, check what it carries: `strings watch.bin | grep -c <name>`
+    for each value you did NOT mean to ship should print 0.
 
 ## ⚠️ USB-flash rule (learned 2026-07-23)
 
