@@ -6,22 +6,25 @@
 //! radio supplies them, we don't parse them from the PDU). No protocol
 //! classifier here: Zigbee-vs-Thread is deferred to v2 (v1 shows "802.15.4 PAN").
 //!
-//! # Frame-format caveat (v1 — 2006 MHR, best-effort)
+//! # Frame formats
 //!
-//! [`parse_mac_header`] implements the **802.15.4-2003/2006** MAC header only.
-//! It does **not** handle 2015 (frame version ≥ 2) frames:
-//! - **Sequence-number suppression** (FCF bit 8, 2015): the sequence byte is
-//!   absent, so the fixed 3-byte MHR prefix assumed here is off-by-one → the
-//!   PAN id / source address parse wrong, or the frame reads as malformed.
-//! - **2015 PAN-ID compression** uses a different truth table than the single
-//!   bit-6 rule applied here.
+//! [`parse_mac_header`] branches on the FCF frame-version field (bits 12-13):
+//! - **Version 0/1 (802.15.4-2003/2006)**: fixed FCF + sequence-number prefix;
+//!   PAN-ID compression is the single bit-6 rule (source PAN absent when set,
+//!   and then equal to the destination PAN). Zigbee uses these.
+//! - **Version 2 (802.15.4-2015)**: the sequence number is absent when the
+//!   Sequence-Number-Suppression bit (FCF bit 8) is set, and PAN-ID presence
+//!   follows the 2015 truth table keyed on both addressing modes and the
+//!   PAN-ID-compression bit ([`pan_presence_2015`]). Thread's enhanced-acks
+//!   and CSL frames use these.
+//! - **Version 3** is reserved; it takes the 2006 path, as before.
 //!
-//! **Thread uses 2015 frames** (enhanced-acks and some MAC commands suppress
-//! the sequence number), so **PAN read-outs on a live Thread network will be
-//! wrong or missing** — do not trust them. Zigbee (2006 frames) parses
-//! correctly. These are accuracy gaps, never panics: the parser is fully
-//! bounds-checked (oracle: 0 panics over 112 adversarial frames). Full 2015
-//! parsing is deferred to v2 (tracking issue jphein/esp32c6-watch#1).
+//! Not parsed: the 2015 Multipurpose/Fragment/Extended frame types, whose FCF
+//! layout differs (they read as [`FrameType::Other`] and may yield no PAN).
+//! Information Elements and the auxiliary security header follow the
+//! addressing fields, so they never shift what is read here. The parser is
+//! fully bounds-checked: a malformed header is `None`, never a panic. Live
+//! Thread cross-check waits on the radio wiring (RS3/RS4; jphein/esp32c6-watch#1).
 #![cfg_attr(not(test), no_std)]
 
 use heapless::index_set::FnvIndexSet;
@@ -68,41 +71,50 @@ pub struct MacHeader {
     pub src_addr: Option<u16>,
 }
 
-/// Parse an 802.15.4 **2003/2006** MAC header (see the crate-level frame-format
-/// caveat — 2015 / Thread frames are not handled). `frame` starts at the Frame
-/// Control Field (MHR) — the caller strips any PHY length byte; the FCS is
-/// ignored. Returns `None` if the frame is too short or its addressing fields
-/// run past the buffer (malformed).
+/// Parse an 802.15.4 MAC header (2003/2006 or 2015; see the crate-level
+/// "Frame formats"). `frame` starts at the Frame Control Field (MHR); the
+/// caller strips any PHY length byte, and the FCS is ignored. Returns `None` if
+/// the frame is too short or its addressing fields run past the buffer.
 pub fn parse_mac_header(frame: &[u8]) -> Option<MacHeader> {
-    if frame.len() < 3 {
-        return None; // need FCF (2 B) + sequence number (1 B)
-    }
-    let fcf = u16::from_le_bytes([frame[0], frame[1]]);
+    let fcf = read_u16(frame, 0)?;
     let frame_type = FrameType::from_fcf(fcf);
     let dest_mode = ((fcf >> 10) & 0x3) as u8;
     let src_mode = ((fcf >> 14) & 0x3) as u8;
     let pan_compress = (fcf >> 6) & 0x1 == 1;
+    let v2015 = (fcf >> 12) & 0x3 == 2;
+    // Bit 8 is Sequence-Number-Suppression only in 2015 frames (reserved before).
+    let seq_suppressed = v2015 && (fcf >> 8) & 0x1 == 1;
 
-    let mut off = 3usize; // past FCF + sequence number
+    let (dest_pan_present, src_pan_present) = if v2015 {
+        pan_presence_2015(dest_mode, src_mode, pan_compress)
+    } else {
+        (dest_mode != 0, src_mode != 0 && !pan_compress)
+    };
 
-    // Destination addressing: PAN id (if any addressing) then the address.
+    let mut off = if seq_suppressed { 2usize } else { 3usize };
+    if off > frame.len() {
+        return None; // need FCF (2 B) + sequence number (1 B) unless suppressed
+    }
+
+    // Destination addressing: PAN id (when present) then the address.
     let mut dest_pan: Option<u16> = None;
-    if dest_mode != 0 {
+    if dest_pan_present {
         dest_pan = Some(read_u16(frame, off)?);
         off += 2;
+    }
+    if dest_mode != 0 {
         off += addr_len(dest_mode)?; // skip the dest address
         if off > frame.len() {
             return None; // address ran past the buffer
         }
     }
 
-    // Source addressing: PAN id (unless compressed) then the address.
+    // Source addressing: PAN id (when present) then the address. An absent
+    // source PAN means the network PAN is the destination PAN (if any).
     let mut src_pan: Option<u16> = None;
     let mut src_addr: Option<u16> = None;
     if src_mode != 0 {
-        if pan_compress {
-            src_pan = dest_pan; // compression → source PAN == dest PAN
-        } else {
+        if src_pan_present {
             src_pan = Some(read_u16(frame, off)?);
             off += 2;
         }
@@ -123,6 +135,25 @@ pub fn parse_mac_header(frame: &[u8]) -> Option<MacHeader> {
         pan_id: src_pan.or(dest_pan),
         src_addr,
     })
+}
+
+/// 802.15.4-2015 PAN-ID presence (IEEE 802.15.4-2015 Table 7-2), keyed on the
+/// destination and source addressing modes (0 = none, 2 = short, 3 = extended)
+/// and the PAN-ID-compression bit. Returns `(dest PAN present, src PAN present)`.
+pub fn pan_presence_2015(dest_mode: u8, src_mode: u8, pan_compress: bool) -> (bool, bool) {
+    let dest = dest_mode != 0;
+    let src = src_mode != 0;
+    match (dest, src, pan_compress) {
+        (false, false, false) => (false, false),
+        (false, false, true) => (true, false),
+        (true, false, false) => (true, false),
+        (true, false, true) => (false, false),
+        (false, true, false) => (false, true),
+        (false, true, true) => (false, false),
+        (true, true, _) if dest_mode == 3 && src_mode == 3 => (!pan_compress, false),
+        (true, true, false) => (true, true),
+        (true, true, true) => (true, false),
+    }
 }
 
 /// Read a little-endian u16 at `off`, or `None` if it runs past `buf`.
@@ -313,6 +344,8 @@ mod tests {
         assert_eq!(parse_mac_header(&[0x41, 0x88]), None); // too short (< FCF+seq)
         // dest-mode=short claims a PAN at off 3, but the buffer ends there:
         assert_eq!(parse_mac_header(&[0x41, 0x88, 0x02, 0x34]), None);
+        // 2006 frame with no addressing still needs its sequence byte:
+        assert_eq!(parse_mac_header(&[0x01, 0x00]), None);
     }
 
     #[test]
@@ -422,5 +455,129 @@ mod tests {
         s.fold_frame(11, &beacon(), -80); // -40 + (-80 - -40)/4 = -50
         assert_eq!(s.pans[0].rssi_ewma, -50);
         assert_eq!(s.pans[0].last_rssi, -80);
+    }
+
+    // ---- 802.15.4-2015 (frame version 2), issue #1 ----
+
+    // Enhanced-ack, sequence number suppressed: FCF=0x2902 (type=Ack,
+    // seq-suppress=1, dest-mode=short, version=2, src-mode=none, no
+    // PAN-compress) · destPAN=0x1234 · destAddr=0x0001. No sequence byte.
+    fn enh_ack_seq_suppressed() -> [u8; 6] {
+        [0x02, 0x29, 0x34, 0x12, 0x01, 0x00]
+    }
+
+    #[test]
+    fn v2015_seq_suppressed_ack_reads_pan_at_offset_2() {
+        let h = parse_mac_header(&enh_ack_seq_suppressed()).expect("enh-ack parses");
+        assert_eq!(h.frame_type, FrameType::Ack);
+        assert_eq!(h.pan_id, Some(0x1234));
+        assert_eq!(h.src_addr, None);
+    }
+
+    #[test]
+    fn v2015_seq_suppressed_fcf_only_parses() {
+        // Ack, seq-suppressed, version 2, no addressing: the whole MHR is the FCF.
+        let h = parse_mac_header(&[0x02, 0x21]).expect("2-byte enh-ack parses");
+        assert_eq!(h.frame_type, FrameType::Ack);
+        assert_eq!(h.pan_id, None);
+        assert_eq!(parse_mac_header(&[0x02]), None);
+    }
+
+    #[test]
+    fn v2015_ext_ext_uncompressed_has_dest_pan_only() {
+        // Data, FCF=0xEC01 (dest=ext, src=ext, version 2, PAN-compress=0) · seq
+        // · destPAN=0xFACE · dest ext · src ext. 2015 Table 7-2: no source PAN.
+        let mut f = [0u8; 23];
+        f[..5].copy_from_slice(&[0x01, 0xEC, 0x07, 0xCE, 0xFA]);
+        for i in 0..8 {
+            f[5 + i] = 0xA1 + i as u8;
+            f[13 + i] = 0xB1 + i as u8;
+        }
+        let h = parse_mac_header(&f[..21]).expect("thread data frame parses");
+        assert_eq!(h.frame_type, FrameType::Data);
+        assert_eq!(h.pan_id, Some(0xFACE));
+        assert_eq!(h.src_addr, Some(0xB2B1));
+    }
+
+    #[test]
+    fn v2015_no_addresses_compressed_carries_dest_pan() {
+        // FCF=0x2041 (Data, PAN-compress=1, version 2, no addresses) · seq · PAN.
+        let h = parse_mac_header(&[0x41, 0x20, 0x09, 0x34, 0x12]).expect("parses");
+        assert_eq!(h.pan_id, Some(0x1234));
+    }
+
+    #[test]
+    fn v2015_dest_only_compressed_has_no_pan() {
+        // FCF=0x2841 (Data, PAN-compress=1, dest=short, version 2) · seq · destAddr.
+        let h = parse_mac_header(&[0x41, 0x28, 0x09, 0xFF, 0xFF]).expect("parses");
+        assert_eq!(h.pan_id, None);
+        assert_eq!(h.src_addr, None);
+    }
+
+    #[test]
+    fn v2015_short_short_uncompressed_reads_both_pans() {
+        // FCF=0xA801 (Data, dest=short, src=short, version 2, PAN-compress=0)
+        // · seq · destPAN=0x1111 · dest · srcPAN=0x2222 · src=0xBEEF.
+        let f = [
+            0x01, 0xA8, 0x03, 0x11, 0x11, 0x00, 0x00, 0x22, 0x22, 0xEF, 0xBE,
+        ];
+        let h = parse_mac_header(&f).expect("parses");
+        assert_eq!(h.pan_id, Some(0x2222)); // the source PAN wins, as in 2006
+        assert_eq!(h.src_addr, Some(0xBEEF));
+    }
+
+    #[test]
+    fn v2006_bit8_is_not_seq_suppression() {
+        // Negative control: version 1 with bit 8 set (reserved before 2015)
+        // keeps the sequence byte. Same bytes as data(), FCF=0x9941.
+        let mut f = data();
+        f[1] = 0x99;
+        let h = parse_mac_header(&f).expect("2006 frame parses");
+        assert_eq!(h.pan_id, Some(0x1234));
+        assert_eq!(h.src_addr, Some(0xBEEF));
+    }
+
+    #[test]
+    fn pan_presence_2015_matches_table_7_2() {
+        // (dest mode, src mode, PAN-compress) → (dest PAN, src PAN), every row.
+        let rows: [(u8, u8, bool, bool, bool); 14] = [
+            (0, 0, false, false, false),
+            (0, 0, true, true, false),
+            (2, 0, false, true, false),
+            (3, 0, false, true, false),
+            (2, 0, true, false, false),
+            (3, 0, true, false, false),
+            (0, 2, false, false, true),
+            (0, 3, false, false, true),
+            (0, 2, true, false, false),
+            (0, 3, true, false, false),
+            (3, 3, false, true, false),
+            (3, 3, true, false, false),
+            (2, 2, false, true, true),
+            (2, 2, true, true, false),
+        ];
+        for (d, s, c, dp, sp) in rows {
+            assert_eq!(
+                pan_presence_2015(d, s, c),
+                (dp, sp),
+                "row d={d} s={s} c={c}"
+            );
+        }
+        for (d, s) in [(2, 3), (3, 2)] {
+            assert_eq!(pan_presence_2015(d, s, false), (true, true), "d={d} s={s}");
+            assert_eq!(pan_presence_2015(d, s, true), (true, false), "d={d} s={s}");
+        }
+    }
+
+    #[test]
+    fn parse_never_panics_any_fcf_any_length() {
+        let buf: [u8; 24] = core::array::from_fn(|i| (i as u8).wrapping_mul(37));
+        for fcf in 0..=u16::MAX {
+            let mut f = buf;
+            f[..2].copy_from_slice(&fcf.to_le_bytes());
+            for len in 0..=f.len() {
+                let _ = parse_mac_header(&f[..len]);
+            }
+        }
     }
 }
