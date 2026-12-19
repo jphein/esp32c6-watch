@@ -305,6 +305,12 @@ esp-backtrace = { version = "0.19.0", features = [
     # `custom_halt` in src/main.rs.
     "custom-halt",
 ] }
+# esp-alloc 0.10.x carries two upstream defects, written up in
+# docs/upstream/esp-alloc-issues.md and filed as esp-rs/esp-hal#6015. Defect 2
+# (dealloc stops at the first empty region slot) is unreachable only while
+# regions fill densely from slot 0 and nothing removes one. Before bumping this
+# pin, or adding a region at runtime, re-read that section and check that the
+# new release still has no region-removal API or sparse registration (#84).
 esp-alloc = "0.10.0"
 embassy-executor = { version = "0.10.0", features = [
     "log",
