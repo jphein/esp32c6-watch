@@ -99,9 +99,19 @@ const HOLD_SLOP_PX: u16 = 24;
 /// half of that failure is converted to a visible no-op at the call sites:
 /// both slot lookups are bounded by the LIVE model before a request fires.
 use crate::board::ui::{
-    SHADE_CARDS, SHADE_CARD_H, SHADE_CARD_PITCH, SHADE_CARD_TOP, SWITCHER_CARDS,
-    SWITCHER_CARD_H, SWITCHER_CARD_PITCH, SWITCHER_CARD_TOP,
+    HOLD_EXCLUDE, SHADE_CARDS, SHADE_CARD_H, SHADE_CARD_PITCH, SHADE_CARD_TOP,
+    SWITCHER_CARDS, SWITCHER_CARD_H, SWITCHER_CARD_PITCH, SWITCHER_CARD_TOP,
 };
+
+/// #95: does a press at `p` start on a tap target the board lists in
+/// `board::ui::HOLD_EXCLUDE` for watchface `page`? The bottom band HOLDS, and a
+/// fired hold swallows the lift, so a hold armed on a tap target steals the
+/// tap. The swipe-up from the band is untouched: only the hold is refused.
+fn hold_on_tap_target(p: (u16, u16), page: i32) -> bool {
+    HOLD_EXCLUDE.iter().any(|&(pg, x0, x1, y0, y1)| {
+        (pg < 0 || pg == page) && (x0..=x1).contains(&p.0) && (y0..=y1).contains(&p.1)
+    })
+}
 
 /// Settings-hub section pages (ui/slint/settings.slint `titles` order).
 pub const SETTINGS_PAGE_COUNT: i32 = 6;
@@ -658,7 +668,10 @@ impl ShellUi {
                     self.hold_armed_at = None;
                 } else if t0.elapsed().as_millis() >= HOLD_MS {
                     self.hold_armed_at = None;
-                    if self.hold_start.1 >= EDGE_BOTTOM_Y && shell_clean(ui) {
+                    if self.hold_start.1 >= EDGE_BOTTOM_Y
+                        && shell_clean(ui)
+                        && !hold_on_tap_target(self.hold_start, ui.get_current_page())
+                    {
                         self.hold_fired = true;
                         self.req.open_switcher.set(true);
                     }
