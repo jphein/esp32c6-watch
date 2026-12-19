@@ -16,3 +16,5 @@ target = "riscv32imac-unknown-none-elf"
 # Copy to .cargo/config.toml and add under [env]:
 #   WIFI_SSID="YourNetwork"
 #   WIFI_PASS="YourPassword"
+#   MQTT_BROKER="192.0.2.10:1883"   # the broker leg reachable from the board's own VLAN (tools/provision.py)
+#   MQTT_USER="..."  MQTT_PASS="..."  # from the vault, never committed
