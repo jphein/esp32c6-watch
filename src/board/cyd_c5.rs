@@ -84,6 +84,11 @@ pub mod ui {
     pub const SHADE_CARD_H: u16 = 60;
     pub const SHADE_CARD_PITCH: u16 = 66;
     pub const SHADE_CARDS: usize = 3;
+
+    /// #95: tap targets inside the bottom HOLD band (see the C6's table). Empty
+    /// here, which is this board's behaviour before #95: its own band and
+    /// layout are fixed on its own branch.
+    pub const HOLD_EXCLUDE: &[(i32, u16, u16, u16, u16)] = &[];
 }
 
 // === Soft-douse contract (BINDING — set by the shipped power-menu caption) ===
