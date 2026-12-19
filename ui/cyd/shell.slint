@@ -164,7 +164,9 @@ export component WatchShell inherits Window {
     in property <string> date-text: "SYNCING RTC";
     in property <float> minute-progress: 0.0;
     in property <int> steps: 0;
-    in property <string> weather-text: "";
+    in property <string> weather-temp: "";
+    in property <string> weather-unit: "";
+    in property <string> weather-label: "";
     in property <string> cpu-text: "160 MHz";
     in property <bool> gyro-on: false;
     in property <length> par-x: 0px;
@@ -498,7 +500,9 @@ export component WatchShell inherits Window {
             date-text: root.date-text;
             minute-progress: root.minute-progress;
             steps: root.steps;
-            weather-text: root.weather-text;
+            weather-temp: root.weather-temp;
+            weather-unit: root.weather-unit;
+            weather-label: root.weather-label;
             cpu-text: root.cpu-text;
             gyro-on: root.gyro-on;
             par-x: root.par-x;

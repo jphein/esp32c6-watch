@@ -140,7 +140,9 @@ fn main() {
     ui.set_date_text("WED 29 JUL".into());
     ui.set_minute_progress(0.42);
     ui.set_steps(4820);
-    ui.set_weather_text("21\u{b0}C CLEAR".into());
+    ui.set_weather_temp("21".into());
+    ui.set_weather_unit("C".into());
+    ui.set_weather_label("CLEAR".into());
     ui.set_cpu_text("160 MHz".into());
     ui.set_battery_percent(78);
     ui.set_wifi_on(true);

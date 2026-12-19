@@ -190,52 +190,6 @@ async fn climate_task(
     }
 }
 
-fn days_to_date(days_since_epoch: i32) -> (u32, u32, u32) {
-    let mut y = 1970i32;
-    let mut remaining = days_since_epoch;
-    loop {
-        let days_in_year = if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) {
-            366
-        } else {
-            365
-        };
-        if remaining < days_in_year {
-            break;
-        }
-        remaining -= days_in_year;
-        y += 1;
-    }
-    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    let month_days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    let mut m = 0;
-    while m < 12 && remaining >= month_days[m] {
-        remaining -= month_days[m];
-        m += 1;
-    }
-    (y as u32, (m + 1) as u32, (remaining + 1) as u32)
-}
-
-/// US Pacific offset in seconds for a given UTC day (PST8PDT).
-/// DST runs from the second Sunday of March to the first Sunday of November.
-/// The 2:00-local transition hour is ignored — a watch clock being an hour
-/// off for part of one night twice a year is acceptable for v1.
-fn us_pacific_offset_secs(days_since_epoch: i32) -> i64 {
-    let (_y, m, d) = days_to_date(days_since_epoch);
-    let wd = ((days_since_epoch % 7) + 4) % 7; // 0=Sunday (1970-01-01 was a Thursday)
-    let d = d as i32;
-    let dst = match m {
-        4..=10 => true,
-        3 => d - wd >= 8,  // on/after the second Sunday
-        11 => d - wd < 1,  // before the first Sunday
-        _ => false,
-    };
-    if dst {
-        -7 * 3600
-    } else {
-        -8 * 3600
-    }
-}
-
 /// #43: make the RTC sleep-clock calibration work on ESP32-C6 rev >= v0.1, and
 /// probe whether light sleep is safe to enter at all.
 ///
@@ -378,28 +332,43 @@ fn rtc_sleep_cal_init(delay: &Delay) -> bool {
     }
 }
 
-/// Convert a Unix timestamp to Pacific local time and write it to the RTC.
+/// Write a Unix timestamp to the RTC as UTC.
 fn set_rtc_from_unix(
     rtc: &mut crate::peripherals::rtc::Pcf85063aRtc<impl embedded_hal::i2c::I2c>,
+    tz: &local_time::Tz,
     unix_secs: u32,
 ) -> (u8, u8, u8) {
-    let utc_days = (unix_secs / 86400) as i32;
-    let local_secs = unix_secs as i64 + us_pacific_offset_secs(utc_days);
-    let time_of_day = (local_secs.rem_euclid(86400)) as u32;
-    let hours = (time_of_day / 3600) as u8;
-    let minutes = ((time_of_day % 3600) / 60) as u8;
-    let seconds = (time_of_day % 60) as u8;
-    let (year, month, day) = days_to_date(local_secs.div_euclid(86400) as i32);
-    let dt = crate::peripherals::rtc::DateTime::new(
-        (year - 2000) as u8,
-        month as u8,
-        day as u8,
-        hours,
-        minutes,
-        seconds,
+    let _ = rtc.set_time(&rtc_datetime(local_time::civil_from_unix(i64::from(unix_secs))));
+    let local = tz.local(i64::from(unix_secs));
+    (local.hour, local.minute, local.second)
+}
+
+fn read_local(
+    rtc: &mut crate::peripherals::rtc::Pcf85063aRtc<impl embedded_hal::i2c::I2c>,
+    tz: &local_time::Tz,
+) -> Option<DateTime> {
+    let utc = rtc.get_time().ok()?;
+    let unix = local_time::unix_from_civil(
+        2000 + i32::from(utc.year),
+        utc.month,
+        utc.day,
+        utc.hours,
+        utc.minutes,
+        utc.seconds,
     );
-    let _ = rtc.set_time(&dt);
-    (hours, minutes, seconds)
+    Some(rtc_datetime(tz.local(unix)))
+}
+
+fn rtc_datetime(c: local_time::Civil) -> DateTime {
+    DateTime {
+        seconds: c.second,
+        minutes: c.minute,
+        hours: c.hour,
+        day: c.day,
+        weekday: c.weekday,
+        month: c.month,
+        year: (c.year - 2000).clamp(0, 99) as u8,
+    }
 }
 
 /// Page label for the WATCH telemetry `scr` field, keyed by the Slint shell's
@@ -2224,9 +2193,9 @@ async fn main(_spawner: Spawner) -> ! {
     // Last pushed step count, cached so the shell can be re-populated after a
     // scene recreate (the pedometer only polls once a minute).
     let mut last_steps: u32 = 0;
-    // Last weather (temp_f, code), cached for re-push after a scene recreate:
+    // Last weather reading, cached for re-push after a scene recreate:
     // it's fetched only during a WiFi/NTP window, which may be a long way off.
-    let mut last_weather: Option<(i16, u8)> = None;
+    let mut last_weather: Option<weather_model::Reading> = None;
 
     // Initial shell paint so the panel shows a live clock immediately instead of
     // waiting up to a full tick for the first loop render.
@@ -2271,7 +2240,9 @@ async fn main(_spawner: Spawner) -> ! {
                 .store(0, core::sync::atomic::Ordering::Relaxed);
         }
     }
-    if let Ok(dt) = rtc.get_time() {
+    let mut tz = local_time::Tz::parse(&watch_cfg.tz_rule).unwrap_or_default();
+    println!("[TZ] {} (tzdata {})", watch_cfg.tz_rule, local_time::TZDATA_VERSION);
+    if let Some(dt) = read_local(&mut rtc, &tz) {
         let _ = shell.set_time(&dt);
         last_dt = Some(dt);
     }
@@ -3012,7 +2983,7 @@ async fn main(_spawner: Spawner) -> ! {
             // embassy-time froze during sleep, so the loop's next_rtc gate won't
             // refresh last_dt — force a read now so the AOD minute repaint and the
             // wall-clock AOD->off (below) both see the real time (#29 DS1).
-            if let Ok(dt) = rtc.get_time() {
+            if let Some(dt) = read_local(&mut rtc, &tz) {
                 last_dt = Some(dt);
             }
             println!(
@@ -3323,7 +3294,7 @@ async fn main(_spawner: Spawner) -> ! {
         // no-ops until the second actually ticks). Read at state >= 1 too so the
         // AOD minute-gated repaint has a fresh `last_dt` to compare against.
         if screen_state >= 1 && now >= next_rtc {
-            if let Ok(dt) = rtc.get_time() {
+            if let Some(dt) = read_local(&mut rtc, &tz) {
                 // Feed the notification wall clock (#32): arrival stamps and
                 // age labels ride the PCF85063, not embassy-time (which AOD
                 // light-sleep freezes).
@@ -3784,20 +3755,39 @@ async fn main(_spawner: Spawner) -> ! {
         // One-shot NTP handoff from the burst: main owns the RTC + mesh, so
         // the time is APPLIED here (the socket query ran in net_task).
         if let Some(unix) = crate::net::net_task::take_ntp_unix() {
-            let (h, m, s) = set_rtc_from_unix(&mut rtc, unix);
-            println!("[NTP] {h:02}:{m:02}:{s:02} (US Pacific), unix={unix}");
+            let (h, m, s) = set_rtc_from_unix(&mut rtc, &tz, unix);
+            println!("[NTP] {h:02}:{m:02}:{s:02} local, unix={unix}");
             sync_src = "ntp";
             last_sync = now;
             mesh.set_time_authoritative(unix, now.as_secs());
-            if let Ok(dt) = rtc.get_time() {
+            if let Some(dt) = read_local(&mut rtc, &tz) {
                 last_dt = Some(dt);
             }
             println!("[NTP] synced - RTC set, mesh authority claimed");
         }
+        if let Some((rule, parsed)) = crate::net::net_task::take_tz()
+            .filter(|rule| *rule != watch_cfg.tz_rule)
+            .and_then(|rule| local_time::Tz::parse(&rule).map(|parsed| (rule, parsed)))
+        {
+            tz = parsed;
+            watch_cfg.tz_rule = rule;
+            cfg_dirty_at = Some(now);
+            println!("[TZ] applied {} - config save queued", watch_cfg.tz_rule);
+        }
+        if let Some(unit) = crate::net::net_task::take_temp_unit()
+            .filter(|unit| !watch_cfg.units_temp_manual && *unit != watch_cfg.units_temp)
+        {
+            watch_cfg.units_temp = unit;
+            cfg_dirty_at = Some(now);
+            println!("[UNITS] {:?} from location - config save queued", unit);
+            if let Some(reading) = last_weather {
+                shell.set_weather(reading, unit);
+            }
+        }
         // One-shot weather handoff (fetched in the same burst window).
-        if let Some((temp_f, code)) = crate::net::net_task::take_weather() {
-            last_weather = Some((temp_f, code));
-            shell.set_weather(Some(temp_f), code);
+        if let Some(reading) = crate::net::net_task::take_weather() {
+            last_weather = Some(reading);
+            shell.set_weather(reading, watch_cfg.units_temp);
         }
 
         // OTA rollback-safety: once the app has stayed alive OTA_HEALTHY_UPTIME
@@ -4213,13 +4203,13 @@ async fn main(_spawner: Spawner) -> ! {
                     .await;
                     match event {
                         Some(MeshEvent::TimeAdopted { unix, from_id }) => {
-                            let (h, m, s) = set_rtc_from_unix(&mut rtc, unix);
+                            let (h, m, s) = set_rtc_from_unix(&mut rtc, &tz, unix);
                             sync_src = "mesh";
                             last_sync = now;
                             println!(
                                 "[MESH] RTC set from mesh (id{from_id}): {h:02}:{m:02}:{s:02}"
                             );
-                            if let Ok(dt) = rtc.get_time() {
+                            if let Some(dt) = read_local(&mut rtc, &tz) {
                                 last_dt = Some(dt);
                             }
                         }
@@ -4241,11 +4231,21 @@ async fn main(_spawner: Spawner) -> ! {
                         }
                         // CFG `U`: store + persist (edge-triggered, as above).
                         Some(MeshEvent::CfgUnits { temp_f, clk_24h }) => {
-                            if watch_cfg.units_temp_f != temp_f
+                            let temp = if temp_f {
+                                weather_model::TempUnit::Fahrenheit
+                            } else {
+                                weather_model::TempUnit::Celsius
+                            };
+                            if watch_cfg.units_temp != temp
+                                || !watch_cfg.units_temp_manual
                                 || watch_cfg.units_clk_24h != clk_24h
                             {
-                                watch_cfg.units_temp_f = temp_f;
+                                watch_cfg.units_temp = temp;
+                                watch_cfg.units_temp_manual = true;
                                 watch_cfg.units_clk_24h = clk_24h;
+                                if let Some(reading) = last_weather {
+                                    shell.set_weather(reading, temp);
+                                }
                                 // Deferred (#75): mark dirty; the flush block writes once at a
                                 // quiet moment. An inline erase here can hang the watch.
                                 cfg_dirty_at = Some(now);
@@ -4847,8 +4847,8 @@ async fn main(_spawner: Spawner) -> ! {
                         pwron_short.label(),
                         pwron_long.label(),
                     );
-                    if let Some((t, c)) = last_weather {
-                        shell.set_weather(Some(t), c);
+                    if let Some(reading) = last_weather {
+                        shell.set_weather(reading, watch_cfg.units_temp);
                     }
                     // We only return from a game while awake, so AOD is off; make
                     // it explicit against the fresh scene's default.

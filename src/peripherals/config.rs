@@ -7,6 +7,7 @@
 
 use embedded_storage::{ReadStorage, Storage};
 use esp_println::println;
+use weather_model::TempUnit;
 
 /// Byte offset of the BACKUP record slot inside the `config` partition (64KB —
 /// the record itself is ~112B at the start). One flash sector (4KB) past the
@@ -67,6 +68,12 @@ const REC_LEN_V6: usize = 6 + 1 + 1 + 1 + 32 + 1 + 64 + 1 + 1 + 1 + 1 + 1 + 1 + 
 /// makes a watch start talking on its own; the first save rewrites v7 in place.
 const MAGIC_V7: [u8; 6] = *b"SWCFG7";
 const REC_LEN_V7: usize = REC_LEN_V6 + 1;
+
+const MAGIC_V8: [u8; 6] = *b"SWCFG8";
+const REC_LEN_V8: usize = REC_LEN_V7 + 1 + local_time::RULE_MAX;
+const TZ_LEN_AT: usize = 117;
+const TZ_AT: usize = TZ_LEN_AT + 1;
+const _: () = assert!(TZ_AT + local_time::RULE_MAX == REC_LEN_V8 - 2);
 
 /// Volume byte (offset 111, v6): step level is the low nibble; bit 4 is mute.
 const VOL_LEVEL_MASK: u8 = 0x0F;
@@ -145,6 +152,7 @@ impl ButtonAction {
 const UNITS_CLK_24H: u8 = 0x01;
 /// Units flags bit 1: temperature in Fahrenheit (CFG `U` value `F|..`).
 const UNITS_TEMP_F: u8 = 0x02;
+const UNITS_TEMP_MANUAL: u8 = 0x04;
 
 /// Radios flags bit 0 (#46): start BLE advertising at boot (persisted toggle —
 /// keeps the Bermuda/HA room-tracking registration alive across OTA reboots).
@@ -164,8 +172,9 @@ pub struct WatchConfig {
     pub pass: heapless::String<64>,
     /// Boot default watchface page (CFG key `S`), clamped 0..=3 at apply.
     pub default_page: u8,
-    /// °F (vs °C) display temperature (CFG key `U`).
-    pub units_temp_f: bool,
+    /// Display temperature unit (CFG key `U`).
+    pub units_temp: TempUnit,
+    pub units_temp_manual: bool,
     /// 24-hour (vs 12-hour) clock (CFG key `U`).
     pub units_clk_24h: bool,
     /// Active theme scheme: 0 Midnight · 1 Paper · 2 Amber · 3 Violet.
@@ -201,6 +210,7 @@ pub struct WatchConfig {
     pub pwron_long: ButtonAction,
     /// Read notifications aloud (#read-aloud, v7). Defaults to on-demand.
     pub speak: SpeakMode,
+    pub tz_rule: local_time::Rule,
 }
 
 impl Default for WatchConfig {
@@ -212,7 +222,8 @@ impl Default for WatchConfig {
             pass: heapless::String::new(),
             default_page: 0,
             // Fleet defaults (smol units.rs `Units::default`): °F + 12h.
-            units_temp_f: true,
+            units_temp: TempUnit::Fahrenheit,
+            units_temp_manual: false,
             units_clk_24h: false,
             // Amber by default (JP 2026-07-23). Applies to fresh devices AND
             // v1/v2 records (which lack the theme byte and take this default);
@@ -231,6 +242,7 @@ impl Default for WatchConfig {
             pwron_long: ButtonAction::PowerMenu,
             // On-demand, not Auto — see SpeakMode's docs for why.
             speak: SpeakMode::OnDemand,
+            tz_rule: local_time::Rule::try_from(local_time::DEFAULT_RULE).unwrap_or_default(),
         }
     }
 }
@@ -291,25 +303,28 @@ pub fn load(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
 }
 
 fn load_slot(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
-    let mut buf = [0u8; REC_LEN_V7];
+    let mut buf = [0u8; REC_LEN_V8];
     flash.read(offset, &mut buf).ok()?;
     // v2plus = has default_page + units (v2+); v3plus = also the theme byte;
     // v4plus = also the radios flags byte; v5plus = also the mic-gain byte;
-    // v6plus = also the volume + button-map bytes; v7 = also the speak byte.
-    let (rec_len, v2plus, v3plus, v4plus, v5plus, v6plus, v7) = if buf[..6] == MAGIC_V7 {
-        (REC_LEN_V7, true, true, true, true, true, true)
+    // v6plus = also the volume + button-map bytes; v7plus = also the speak byte;
+    // v8 = also the time-zone rule.
+    let (rec_len, v2plus, v3plus, v4plus, v5plus, v6plus, v7plus, v8) = if buf[..6] == MAGIC_V8 {
+        (REC_LEN_V8, true, true, true, true, true, true, true)
+    } else if buf[..6] == MAGIC_V7 {
+        (REC_LEN_V7, true, true, true, true, true, true, false)
     } else if buf[..6] == MAGIC_V6 {
-        (REC_LEN_V6, true, true, true, true, true, false)
+        (REC_LEN_V6, true, true, true, true, true, false, false)
     } else if buf[..6] == MAGIC_V5 {
-        (REC_LEN_V5, true, true, true, true, false, false)
+        (REC_LEN_V5, true, true, true, true, false, false, false)
     } else if buf[..6] == MAGIC_V4 {
-        (REC_LEN_V4, true, true, true, false, false, false)
+        (REC_LEN_V4, true, true, true, false, false, false, false)
     } else if buf[..6] == MAGIC_V3 {
-        (REC_LEN_V3, true, true, false, false, false, false)
+        (REC_LEN_V3, true, true, false, false, false, false, false)
     } else if buf[..6] == MAGIC_V2 {
-        (REC_LEN_V2, true, false, false, false, false, false)
+        (REC_LEN_V2, true, false, false, false, false, false, false)
     } else if buf[..6] == MAGIC_V1 {
-        (REC_LEN_V1, false, false, false, false, false, false)
+        (REC_LEN_V1, false, false, false, false, false, false, false)
     } else {
         return None;
     };
@@ -328,17 +343,19 @@ fn load_slot(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
     let mut pass = heapless::String::new();
     let _ = pass.push_str(core::str::from_utf8(pass_bytes).unwrap_or(""));
     let defaults = WatchConfig::default();
-    let (default_page, units_temp_f, units_clk_24h) = if v2plus {
+    let (default_page, units_temp, units_temp_manual, units_clk_24h) = if v2plus {
         let flags = buf[107];
         (
             buf[106].min(3),
-            flags & UNITS_TEMP_F != 0,
+            if flags & UNITS_TEMP_F != 0 { TempUnit::Fahrenheit } else { TempUnit::Celsius },
+            flags & UNITS_TEMP_MANUAL != 0,
             flags & UNITS_CLK_24H != 0,
         )
     } else {
         (
             defaults.default_page,
-            defaults.units_temp_f,
+            defaults.units_temp,
+            defaults.units_temp_manual,
             defaults.units_clk_24h,
         )
     };
@@ -385,14 +402,24 @@ fn load_slot(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
     };
     // v7: read-aloud mode. Pre-v7 records take the default (on-demand) so an
     // OTA can never turn a quiet watch into a talking one.
-    let speak = if v7 { SpeakMode::from_u8(buf[116]) } else { defaults.speak };
+    let speak = if v7plus { SpeakMode::from_u8(buf[116]) } else { defaults.speak };
+    let tz_rule = v8
+        .then(|| {
+            let len = usize::from(buf[TZ_LEN_AT]).min(local_time::RULE_MAX);
+            core::str::from_utf8(&buf[TZ_AT..TZ_AT + len]).ok()
+        })
+        .flatten()
+        .and_then(|s| local_time::Rule::try_from(s).ok())
+        .filter(|rule| !rule.is_empty())
+        .unwrap_or_else(|| defaults.tz_rule.clone());
     Some(WatchConfig {
         node_id,
         brightness,
         ssid,
         pass,
         default_page,
-        units_temp_f,
+        units_temp,
+        units_temp_manual,
         units_clk_24h,
         theme,
         ble_on,
@@ -407,6 +434,7 @@ fn load_slot(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
         pwron_short,
         pwron_long,
         speak,
+        tz_rule,
     })
 }
 
@@ -425,8 +453,8 @@ pub fn save(flash: &mut impl Storage, offset: u32, cfg: &WatchConfig) -> Result<
 }
 
 fn save_slot(flash: &mut impl Storage, offset: u32, cfg: &WatchConfig) -> Result<(), ()> {
-    let mut buf = [0u8; REC_LEN_V7];
-    buf[..6].copy_from_slice(&MAGIC_V7);
+    let mut buf = [0u8; REC_LEN_V8];
+    buf[..6].copy_from_slice(&MAGIC_V8);
     buf[6] = cfg.node_id;
     buf[7] = cfg.brightness;
     let sb = cfg.ssid.as_bytes();
@@ -437,7 +465,8 @@ fn save_slot(flash: &mut impl Storage, offset: u32, cfg: &WatchConfig) -> Result
     buf[42..42 + pb.len().min(64)].copy_from_slice(&pb[..pb.len().min(64)]);
     buf[106] = cfg.default_page.min(3);
     buf[107] = (if cfg.units_clk_24h { UNITS_CLK_24H } else { 0 })
-        | (if cfg.units_temp_f { UNITS_TEMP_F } else { 0 });
+        | (if cfg.units_temp == TempUnit::Fahrenheit { UNITS_TEMP_F } else { 0 })
+        | (if cfg.units_temp_manual { UNITS_TEMP_MANUAL } else { 0 });
     buf[108] = cfg.theme.min(3);
     // Radios flags (offset 109): bit 0 BLE · bit 1 mesh · bit 2 wifi
     // forced-off · bit 3 touch-sound muted; bits 4..7 reserved (MAGIC_V5 docs).
@@ -457,7 +486,10 @@ fn save_slot(flash: &mut impl Storage, offset: u32, cfg: &WatchConfig) -> Result
     buf[115] = cfg.pwron_long.as_u8();
     // Read-aloud mode (offset 116, v7).
     buf[116] = cfg.speak.as_u8();
-    let sum = checksum(&buf[..REC_LEN_V7 - 2]);
-    buf[REC_LEN_V7 - 2..].copy_from_slice(&sum.to_le_bytes());
+    let tz = cfg.tz_rule.as_bytes();
+    buf[TZ_LEN_AT] = tz.len() as u8;
+    buf[TZ_AT..TZ_AT + tz.len()].copy_from_slice(tz);
+    let sum = checksum(&buf[..REC_LEN_V8 - 2]);
+    buf[REC_LEN_V8 - 2..].copy_from_slice(&sum.to_le_bytes());
     flash.write(offset, &buf).map_err(|_| ())
 }

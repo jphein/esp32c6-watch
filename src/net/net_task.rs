@@ -364,8 +364,10 @@ struct Published {
     /// One-shot: a fresh NTP unix time for main to apply (RTC + mesh
     /// authority live there).
     ntp_unix: Option<u32>,
-    /// One-shot: a fresh weather sample (temp_f, code) for the shell.
-    weather: Option<(i16, u8)>,
+    /// One-shot: a fresh weather sample for the shell.
+    weather: Option<weather_model::Reading>,
+    tz: Option<local_time::Rule>,
+    temp_unit: Option<weather_model::TempUnit>,
 }
 
 static STATE: BlockingMutex<CriticalSectionRawMutex, RefCell<Published>> =
@@ -374,6 +376,8 @@ static STATE: BlockingMutex<CriticalSectionRawMutex, RefCell<Published>> =
         rows: heapless::Vec::new(),
         ntp_unix: None,
         weather: None,
+        tz: None,
+        temp_unit: None,
     }));
 
 /// Coalescing wake for the render loop (the STATE_WAKE pattern, v0.8.8):
@@ -392,8 +396,16 @@ pub fn take_ntp_unix() -> Option<u32> {
 }
 
 /// Take the pending weather sample, if any (one-shot).
-pub fn take_weather() -> Option<(i16, u8)> {
+pub fn take_weather() -> Option<weather_model::Reading> {
     STATE.lock(|s| s.borrow_mut().weather.take())
+}
+
+pub fn take_tz() -> Option<local_time::Rule> {
+    STATE.lock(|s| s.borrow_mut().tz.take())
+}
+
+pub fn take_temp_unit() -> Option<weather_model::TempUnit> {
+    STATE.lock(|s| s.borrow_mut().temp_unit.take())
 }
 
 /// Read the current scan rows under the lock (used on a `scan_seq` bump).
@@ -506,8 +518,18 @@ fn post_ntp(unix: u32) {
     NET_WAKE.signal(());
 }
 
-fn post_weather(w: (i16, u8)) {
+fn post_weather(w: weather_model::Reading) {
     STATE.lock(|s| s.borrow_mut().weather = Some(w));
+    NET_WAKE.signal(());
+}
+
+fn post_tz(rule: local_time::Rule) {
+    STATE.lock(|s| s.borrow_mut().tz = Some(rule));
+    NET_WAKE.signal(());
+}
+
+fn post_temp_unit(unit: weather_model::TempUnit) {
+    STATE.lock(|s| s.borrow_mut().temp_unit = Some(unit));
     NET_WAKE.signal(());
 }
 
@@ -1631,13 +1653,27 @@ async fn run_burst(stack: Stack<'static>, st: &mut St) {
             st.burst_since = None;
             post_ntp(unix);
             println!("[NTP] unix={unix} - posted to main (RTC + mesh authority)");
+            let coords = crate::net::geo_tz::fetch(stack, unix).await.and_then(|found| {
+                if let Some(tz) = found.tz {
+                    post_tz(tz.rule);
+                }
+                if let Some(unit) = found.place.unit {
+                    post_temp_unit(unit);
+                }
+                found.place.coords
+            });
             // MQTT burst to Home Assistant while the window is open.
             // Fire-and-forget, internally bounded (~5 s worst case).
             let batt = crate::peripherals::ble::BATTERY_PERCENT.load(Ordering::Relaxed);
             crate::net::mqtt_ha::publish_burst(stack, batt).await;
             // Weather in the same window (bounded at 8 s; logs and moves on).
-            if let Some(wx) = crate::net::weather::fetch(stack).await {
-                post_weather((wx.temp_f, wx.code));
+            match coords {
+                Some(at) => {
+                    if let Some(wx) = crate::net::weather::fetch(stack, at).await {
+                        post_weather(wx);
+                    }
+                }
+                None => println!("[WX] skipped: location unknown"),
             }
             st.holds &= !(Hold::Burst.bit() | Hold::User.bit());
             println!("[NET] burst complete - wifi intent released");

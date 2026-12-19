@@ -1,0 +1,10 @@
+[package]
+name = "weather-model"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Pure no_std weather model: ip-api.com place parse (coordinates, country temperature unit), Open-Meteo request path and current-conditions parse, and Celsius/Fahrenheit rounding. Untrusted-input hardened; host-testable."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+heapless = "0.9"

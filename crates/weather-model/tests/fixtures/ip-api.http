@@ -1,0 +1,10 @@
+HTTP/1.1 200 OK
+Date: Sun, 06 Dec 2026 00:03:50 GMT
+Content-Type: application/json; charset=utf-8
+Content-Length: 109
+Access-Control-Allow-Origin: *
+X-Ttl: 60
+X-Rl: 44
+Connection: keep-alive
+
+{"status":"success","countryCode":"US","lat":39.03,"lon":-77.5,"timezone":"America/New_York","offset":-18000}
