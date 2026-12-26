@@ -6,7 +6,7 @@ description = "Pure no_std mesh-OTA protocol core: OTAM/OTAD/OTAN frame parse/en
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 
 # PER-ARCH ed25519 (2026-08-25): ed25519-compact's scalar ladder forms a ~1 MB
 # function under fat LTO that the XTENSA backend refuses at every opt level
