@@ -188,36 +188,53 @@ impl DescScan {
     }
 
     pub fn feed(&mut self, chunk: &[u8]) {
-        // Window = carried tail + this chunk. A fixed stack buffer sized for
-        // the 4 KB feeds both call sites use; larger chunks fall back to a
-        // split feed.
-        if chunk.len() > 4096 {
-            let (a, b) = chunk.split_at(chunk.len() / 2);
-            self.feed(a);
-            self.feed(b);
-            return;
+        // Scanned IN PLACE (no window copy, no chunk-size limit): a record that starts in the
+        // carried tail and ends in this chunk is seen through a small stitch buffer (at most
+        // 2 * (DESC_LEN - 1) = 30 bytes), every record that lies wholly inside the chunk is read
+        // straight from the chunk, and the new tail is the last DESC_LEN - 1 bytes fed so far.
+        let tl = self.tail_len;
+        if tl > 0 && !chunk.is_empty() {
+            let take = chunk.len().min(DESC_LEN - 1);
+            let mut stitch = [0u8; 2 * (DESC_LEN - 1)];
+            stitch[..tl].copy_from_slice(&self.tail[..tl]);
+            stitch[tl..tl + take].copy_from_slice(&chunk[..take]);
+            let len = tl + take;
+            let mut i = 0;
+            // only the starts inside the tail: a start in the chunk is the next loop's
+            while i < tl && i + DESC_LEN <= len {
+                if stitch[i..i + 4] == MAGIC {
+                    if let Some(id) = decode(&stitch[i..i + DESC_LEN]) {
+                        self.note(id);
+                    }
+                }
+                i += 1;
+            }
         }
-        let mut win = [0u8; (DESC_LEN - 1) + 4096];
-        win[..self.tail_len].copy_from_slice(&self.tail[..self.tail_len]);
-        win[self.tail_len..self.tail_len + chunk.len()].copy_from_slice(chunk);
-        let len = self.tail_len + chunk.len();
-
         let mut i = 0;
-        while i + DESC_LEN <= len {
-            if win[i..i + 4] == MAGIC {
+        while i + DESC_LEN <= chunk.len() {
+            if chunk[i..i + 4] == MAGIC {
                 // decode() checks magic + checksum; a non-checksumming SMLT
                 // (e.g. the checker's own constant) is simply not a record.
-                if let Some(id) = decode(&win[i..i + DESC_LEN]) {
+                if let Some(id) = decode(&chunk[i..i + DESC_LEN]) {
                     self.note(id);
                 }
             }
             i += 1;
         }
-        // Carry the last DESC_LEN-1 bytes so a record straddling this feed
-        // boundary is seen whole on the next feed.
-        let keep = len.min(DESC_LEN - 1);
-        self.tail[..keep].copy_from_slice(&win[len - keep..len]);
-        self.tail_len = keep;
+        // Carry the last DESC_LEN - 1 bytes of (old tail + chunk).
+        if chunk.len() >= DESC_LEN - 1 {
+            self.tail.copy_from_slice(&chunk[chunk.len() - (DESC_LEN - 1)..]);
+            self.tail_len = DESC_LEN - 1;
+        } else {
+            let total = tl + chunk.len();
+            let keep = total.min(DESC_LEN - 1);
+            let drop = total - keep; // bytes of the old tail that fall off
+            let mut next = [0u8; DESC_LEN - 1];
+            next[..tl - drop].copy_from_slice(&self.tail[drop..tl]);
+            next[tl - drop..keep].copy_from_slice(chunk);
+            self.tail = next;
+            self.tail_len = keep;
+        }
     }
 
     /// The scan's verdict over everything fed so far.

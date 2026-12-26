@@ -233,3 +233,46 @@ fn fed(len: usize, at: usize, rec: &[u8; 16], chunk: usize) -> Result<TargetId, 
     s.feed(&r[..9]); s.feed(&[]); s.feed(&r[9..]);
     assert_eq!(s.verdict(), Ok(id(C6, GUI_COMPAT, 1)));
 }
+
+// ---- the scanner against a brute-force oracle, over random images and random feed sizes ------------
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; self.0 }
+    fn below(&mut self, m: usize) -> usize { (self.next() % m as u64) as usize }
+}
+fn oracle(buf: &[u8]) -> Result<TargetId, TargetReject> {
+    let (mut found, mut amb) = (None, false);
+    if buf.len() >= DESC_LEN {
+        for i in 0..=buf.len() - DESC_LEN {
+            if let Some(t) = decode(&buf[i..i + DESC_LEN]) {
+                match found { None => found = Some(t), Some(p) if p != t => amb = true, _ => {} }
+            }
+        }
+    }
+    if amb { Err(TargetReject::Ambiguous) } else { found.ok_or(TargetReject::Absent) }
+}
+#[test] fn scanner_matches_the_oracle_on_random_images_and_feed_sizes() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for case in 0..3000 {
+        let len = rng.below(20_000);
+        let mut buf: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+        for _ in 0..rng.below(4) {
+            if buf.len() < DESC_LEN { break; }
+            let r = match rng.below(5) {
+                0 => good(), 1 => other(), 2 => id(C6, 1, 1).encode(), 3 => id(C6, 201, 1).encode(),
+                _ => { let mut x = good(); x[rng.below(16)] ^= 1 << rng.below(8); x }
+            };
+            let at = if rng.below(6) == 0 { buf.len() - DESC_LEN } else { rng.below(buf.len() - DESC_LEN + 1) };
+            buf[at..at + DESC_LEN].copy_from_slice(&r);
+        }
+        let mut s = DescScan::new();
+        let mut i = 0;
+        while i < buf.len() {
+            let n = 1 + match rng.below(4) { 0 => rng.below(20), 1 => rng.below(300), 2 => rng.below(5000), _ => 4096 + rng.below(3) };
+            let e = (i + n).min(buf.len());
+            s.feed(&buf[i..e]);
+            i = e;
+        }
+        assert_eq!(s.verdict(), oracle(&buf), "case {case} len {len}");
+    }
+}
