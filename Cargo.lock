@@ -2247,6 +2247,7 @@ dependencies = [
  "slint-build",
  "static_cell",
  "story-proto",
+ "target-desc",
  "trouble-host",
  "tts-proto",
  "u8g2-fonts",
@@ -6109,6 +6110,10 @@ dependencies = [
  "libc",
  "xattr",
 ]
+
+[[package]]
+name = "target-desc"
+version = "0.1.0"
 
 [[package]]
 name = "tempfile"
