@@ -72,7 +72,9 @@ ssh "$HOST" "rm -f $DEST_DIR/watch_bridge.hash"
 # place with a shell that can expand the path.
 # one snapshot is checked, shipped and stamped: the bytes deployed are the bytes judged
 SNAP=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/watch_bridge.py.XXXXXX") && cp "$SRC" "$SNAP" || { echo "cannot snapshot $SRC" >&2; exit 1; }
-trap 'rm -f "$SNAP"' EXIT
+# one trap for every local temp (snapshot, stamp, package stage), set before any of the later two exists
+stamp=""; PKG_STAGE=""
+trap 'rm -f "$SNAP"; [[ -z "$stamp" ]] || rm -f "$stamp"; [[ -z "$PKG_STAGE" ]] || rm -rf "$PKG_STAGE"' EXIT
 scp -q "$SNAP" "$HOST:/tmp/watch_bridge.py.new"
 ssh "$HOST" "mv -f /tmp/watch_bridge.py.new $DEST_DIR/watch_bridge.py"
 # realm-sigil /api/version: the copy has no .git, so ship the commit and the realm_sigil package beside it
@@ -96,7 +98,6 @@ if [[ -f "$SIGIL_PKG/__init__.py" ]]; then
   # ship only the package's own top-level *.py (never dotfiles, caches or strays: this host holds the speech key),
   # staged locally so the list shipped is the list logged
   PKG_STAGE=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/realm_sigil.XXXXXX") || PKG_STAGE=""
-  trap 'rm -f "$SNAP"; [[ -n "${PKG_STAGE:-}" ]] && rm -rf "$PKG_STAGE"' EXIT
   shipped=""
   if [[ -n "$PKG_STAGE" ]]; then
     mkdir "$PKG_STAGE/realm_sigil"
@@ -105,9 +106,11 @@ if [[ -f "$SIGIL_PKG/__init__.py" ]]; then
       cp "$f" "$PKG_STAGE/realm_sigil/" && shipped="$shipped $(basename "$f")"
     done
   fi
-  # swap, never delete first: a failed move puts the previous package back, so /api/version keeps answering
+  # swap, never delete first: a failed move puts the previous package back, so /api/version keeps answering.
+  # A .old with no package beside it is the only copy (a crash between the two moves): it is kept, so a failed move
+  # below puts it back, and only a good move removes it.
   if [[ -n "$shipped" ]] && ssh "$HOST" "rm -rf /tmp/realm_sigil.new" && scp -qr "$PKG_STAGE/realm_sigil" "$HOST:/tmp/realm_sigil.new" \
-    && ssh "$HOST" "rm -rf $DEST_DIR/realm_sigil.old; { [ ! -e $DEST_DIR/realm_sigil ] || mv $DEST_DIR/realm_sigil $DEST_DIR/realm_sigil.old; } && if mv /tmp/realm_sigil.new $DEST_DIR/realm_sigil; then rm -rf $DEST_DIR/realm_sigil.old; else { [ ! -e $DEST_DIR/realm_sigil.old ] || mv $DEST_DIR/realm_sigil.old $DEST_DIR/realm_sigil; }; exit 1; fi"; then
+    && ssh "$HOST" "{ [ ! -e $DEST_DIR/realm_sigil ] || rm -rf $DEST_DIR/realm_sigil.old; }; { [ ! -e $DEST_DIR/realm_sigil ] || mv $DEST_DIR/realm_sigil $DEST_DIR/realm_sigil.old; } && if mv /tmp/realm_sigil.new $DEST_DIR/realm_sigil; then rm -rf $DEST_DIR/realm_sigil.old; else { [ ! -e $DEST_DIR/realm_sigil.old ] || mv $DEST_DIR/realm_sigil.old $DEST_DIR/realm_sigil; }; exit 1; fi"; then
     echo "realm_sigil shipped:$shipped"
   else
     echo "note: realm_sigil not shipped (the previous package, if any, stays); /api/version may answer 503" >&2

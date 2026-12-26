@@ -53,6 +53,25 @@ chmod +x "$T/badmv/mv"; PATH="$T/badmv:$T/bin:$PATH" REALM_SIGIL_PY="$T/sigil" b
 grep -q '^OLD = 1$' "$T/remote/realm_sigil/__init__.py" 2>/dev/null && [ ! -e "$T/remote/realm_sigil.old" ] \
   && echo "ok: a failed package move keeps the previous package" || { echo "FAIL: previous package lost: $(ls -A "$T/remote" | tr '\n' ' ')"; fails=$((fails+1)); }
 grep -q 'realm_sigil not shipped' "$T/out" && echo "ok: the failed move is reported" || { echo "FAIL: failed move not reported"; fails=$((fails+1)); }
+# a .old with no package beside it is the only copy (a crash between the two moves): a failed move must not delete it
+only_old() { rm -rf "$T/remote/realm_sigil" "$T/remote/realm_sigil.old"; mkdir -p "$T/remote/realm_sigil.old"; echo 'OLD = 1' > "$T/remote/realm_sigil.old/__init__.py"; }
+only_old; PATH="$T/badmv:$T/bin:$PATH" REALM_SIGIL_PY="$T/sigil" bash "$T/repo/tools/watch-bridge/deploy.sh" --host x >"$T/out" 2>&1
+grep -q '^OLD = 1$' "$T/remote/realm_sigil/__init__.py" 2>/dev/null && [ ! -e "$T/remote/realm_sigil.old" ] \
+  && echo "ok: an only-copy .old survives a failed move" || { echo "FAIL: only-copy .old lost: $(ls -A "$T/remote" | tr '\n' ' ')"; fails=$((fails+1)); }
+only_old; runpkg "$T/bin"
+grep -q '^X = 1$' "$T/remote/realm_sigil/__init__.py" 2>/dev/null && [ ! -e "$T/remote/realm_sigil.old" ] \
+  && echo "ok: an only-copy .old is replaced by a good move" || { echo "FAIL: good move over an only-copy .old: $(ls -A "$T/remote" | tr '\n' ' ')"; fails=$((fails+1)); }
+# a deploy stopped mid-stamp leaves no local temp: one EXIT trap covers the stamp too
+REALGIT=$(command -v git); mkdir -p "$T/rt" "$T/killgit"
+cat > "$T/killgit/git" <<S
+#!/bin/sh
+case " \$* " in *" hash-object "*) kill -TERM \$(ps -o ppid= -p \$PPID); sleep 2; exit 1;; esac
+exec $REALGIT "\$@"
+S
+chmod +x "$T/killgit/git"
+PATH="$T/killgit:$T/bin:$PATH" XDG_RUNTIME_DIR="$T/rt" REALM_SIGIL_PY="$T/none" bash "$T/repo/tools/watch-bridge/deploy.sh" --host x >"$T/out" 2>&1
+left=$(ls -A "$T/rt" | tr '\n' ' ')
+[ -z "$left" ] && echo "ok: a deploy stopped mid-stamp leaves no temp" || { echo "FAIL: temps left: [$left]"; fails=$((fails+1)); }
 # one HEAD resolution: the blob is checked against, and the stamp derived from, the same commit (xreview r4)
 n=$(grep -v '^\s*#' "$here/deploy.sh" | grep -cE 'git [^|]*rev-parse[^|]*HEAD')
 [ "$n" = 1 ] && echo "ok: deploy.sh resolves HEAD once" || { echo "FAIL: deploy.sh resolves HEAD $n times"; fails=$((fails+1)); }
