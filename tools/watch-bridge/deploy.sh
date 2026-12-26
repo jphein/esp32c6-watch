@@ -93,9 +93,25 @@ if [[ -n "$stamp" && -n "$head_blob" && "$head_blob" == "$snap_blob" ]] \
 else echo "note: no build stamp shipped; /api/version will say dev" >&2; fi
 [[ -n "$stamp" ]] && rm -f "$stamp" || true
 if [[ -f "$SIGIL_PKG/__init__.py" ]]; then
-  ssh "$HOST" "rm -rf /tmp/realm_sigil.new" && scp -qr "$SIGIL_PKG" "$HOST:/tmp/realm_sigil.new" \
-    && ssh "$HOST" "rm -rf $DEST_DIR/realm_sigil && mv /tmp/realm_sigil.new $DEST_DIR/realm_sigil" \
-    || echo "note: realm_sigil not shipped; /api/version will answer 503" >&2
+  # ship only the package's own top-level *.py (never dotfiles, caches or strays: this host holds the speech key),
+  # staged locally so the list shipped is the list logged
+  PKG_STAGE=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/realm_sigil.XXXXXX") || PKG_STAGE=""
+  trap 'rm -f "$SNAP"; [[ -n "${PKG_STAGE:-}" ]] && rm -rf "$PKG_STAGE"' EXIT
+  shipped=""
+  if [[ -n "$PKG_STAGE" ]]; then
+    mkdir "$PKG_STAGE/realm_sigil"
+    for f in "$SIGIL_PKG"/*.py; do
+      [[ -f "$f" && ! -L "$f" ]] || continue
+      cp "$f" "$PKG_STAGE/realm_sigil/" && shipped="$shipped $(basename "$f")"
+    done
+  fi
+  # swap, never delete first: a failed move puts the previous package back, so /api/version keeps answering
+  if [[ -n "$shipped" ]] && ssh "$HOST" "rm -rf /tmp/realm_sigil.new" && scp -qr "$PKG_STAGE/realm_sigil" "$HOST:/tmp/realm_sigil.new" \
+    && ssh "$HOST" "rm -rf $DEST_DIR/realm_sigil.old; { [ ! -e $DEST_DIR/realm_sigil ] || mv $DEST_DIR/realm_sigil $DEST_DIR/realm_sigil.old; } && if mv /tmp/realm_sigil.new $DEST_DIR/realm_sigil; then rm -rf $DEST_DIR/realm_sigil.old; else { [ ! -e $DEST_DIR/realm_sigil.old ] || mv $DEST_DIR/realm_sigil.old $DEST_DIR/realm_sigil; }; exit 1; fi"; then
+    echo "realm_sigil shipped:$shipped"
+  else
+    echo "note: realm_sigil not shipped (the previous package, if any, stays); /api/version may answer 503" >&2
+  fi
 else
   echo "note: $SIGIL_PKG missing; /api/version will answer 503" >&2
 fi

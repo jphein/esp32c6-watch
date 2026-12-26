@@ -32,6 +32,27 @@ echo "# local edit" >> "$T/repo/tools/watch-bridge/watch_bridge.py"; run
 git -C "$T/repo" checkout -q -- tools/watch-bridge/watch_bridge.py
 git -C "$T/repo" rm -q --cached tools/watch-bridge/watch_bridge.py && git -C "$T/repo" -c user.email=t@t -c user.name=t commit -qm untrack
 run; [ ! -e "$T/remote/watch_bridge.hash" ] && echo "ok: untracked copy ships no stamp" || { echo "FAIL: untracked copy stamped"; fails=$((fails+1)); }
+# the realm_sigil package: only its own top-level *.py go (no dotfile, stray, cache or symlink), and the list is logged
+P="$T/sigil/realm_sigil"; mkdir -p "$P/__pycache__"
+echo 'X = 1' > "$P/__init__.py"; echo 'Y = 2' > "$P/handler.py"; echo 'KEY=fake' > "$P/.env.local"
+echo stray > "$P/notes.txt"; echo junk > "$P/__pycache__/handler.cpython-312.pyc"; ln -s /etc/hostname "$P/link.py"
+runpkg() { PATH="$1:$PATH" REALM_SIGIL_PY="$T/sigil" bash "$T/repo/tools/watch-bridge/deploy.sh" --host x >"$T/out" 2>&1; }
+rm -rf "$T/remote/realm_sigil"; runpkg "$T/bin"
+got=$(cd "$T/remote/realm_sigil" 2>/dev/null && ls -A | LC_ALL=C sort | tr '\n' ' ')
+[ "$got" = "__init__.py handler.py " ] && echo "ok: only the package's *.py are shipped" || { echo "FAIL: shipped [$got]"; fails=$((fails+1)); }
+logged=$(sed -n 's/^realm_sigil shipped: //p' "$T/out" | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')
+[ "$logged" = "__init__.py handler.py " ] && echo "ok: the shipped list is logged" || { echo "FAIL: logged [$logged]: $(grep -i sigil "$T/out")"; fails=$((fails+1)); }
+# a failed move of the new package puts the previous one back (never delete first)
+echo 'OLD = 1' > "$T/remote/realm_sigil/__init__.py"
+mkdir -p "$T/badmv"; cat > "$T/badmv/mv" <<'S'
+#!/bin/sh
+case "$*" in *realm_sigil.new*) exit 1;; esac
+exec /bin/mv "$@"
+S
+chmod +x "$T/badmv/mv"; PATH="$T/badmv:$T/bin:$PATH" REALM_SIGIL_PY="$T/sigil" bash "$T/repo/tools/watch-bridge/deploy.sh" --host x >"$T/out" 2>&1
+grep -q '^OLD = 1$' "$T/remote/realm_sigil/__init__.py" 2>/dev/null && [ ! -e "$T/remote/realm_sigil.old" ] \
+  && echo "ok: a failed package move keeps the previous package" || { echo "FAIL: previous package lost: $(ls -A "$T/remote" | tr '\n' ' ')"; fails=$((fails+1)); }
+grep -q 'realm_sigil not shipped' "$T/out" && echo "ok: the failed move is reported" || { echo "FAIL: failed move not reported"; fails=$((fails+1)); }
 # one HEAD resolution: the blob is checked against, and the stamp derived from, the same commit (xreview r4)
 n=$(grep -v '^\s*#' "$here/deploy.sh" | grep -cE 'git [^|]*rev-parse[^|]*HEAD')
 [ "$n" = 1 ] && echo "ok: deploy.sh resolves HEAD once" || { echo "FAIL: deploy.sh resolves HEAD $n times"; fails=$((fails+1)); }
