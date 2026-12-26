@@ -41,6 +41,11 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO" || exit 2
+# Where a LOCAL build lands. Cargo honours CARGO_TARGET_DIR, so this script must
+# too: hardcoding `target` made every off-tree build (the fleet keeps target dirs
+# under ~/.cache, out of the synced tree) report "no ELF to measure" after a
+# GREEN link, and would have hidden memory.x from the ROM arm as well.
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 
 # .cargo/config.toml is GITIGNORED (it holds WiFi/MQTT credentials), so every
 # `git worktree add` checkout silently lacks it — and without it cargo builds
@@ -132,10 +137,11 @@ rom_region() {
     if [[ "$BUILDER" == "fambuild" ]]; then
       line=$(ssh familiar "grep -h -oE 'ROM : ORIGIN =[^,]+, LENGTH = [^,]+' \
             \$HOME/fambuild/$(basename "$REPO")/target/$TRIPLE/release/build/esp-hal-*/out/memory.x \
+            \$HOME/fambuild/$(basename "$REPO")/target/$TRIPLE/release/build/esp-hal/*/out/memory.x \
             2>/dev/null | head -1" 2>/dev/null)
     else
       local mx
-      mx=$(find target -path '*esp-hal*' -name memory.x 2>/dev/null | head -1)
+      mx=$(find "$TARGET_DIR" -path '*esp-hal*' -name memory.x 2>/dev/null | head -1)
       [[ -n "$mx" ]] && line=$(grep -oE 'ROM : ORIGIN =[^,]+, LENGTH = [^,]+' "$mx" | head -1)
     fi
     [[ -z "$line" ]] && return 1
@@ -201,6 +207,16 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
     fi
   done
   info "total: $TOTAL host tests"
+
+  # #92: every non-pin board constant has a real reader (pins are documentation
+  # of record by design; see src/board/mod.rs). Text scan, no build: cheap.
+  note "board constants (#92)"
+  if audit=$(tools/board-consts-audit.sh 2>&1); then
+    pass "${audit##*$'\n'}"
+  else
+    fail "board constants with no reader: $(grep -c '^UNREAD' <<<"$audit") (tools/board-consts-audit.sh)"
+    grep -E '^(UNREAD|UNKNOWN)' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
 fi
 
 # --- link every feature combination ---------------------------------------
@@ -284,7 +300,7 @@ for feat in "${COMBOS[@]}"; do
   else
     out=$("$CARGO" "${args[@]}" 2>&1)
     rc=$?
-    elf="target/$TRIPLE/release/$BIN"
+    elf="$TARGET_DIR/$TRIPLE/release/$BIN"
   fi
 
   if [[ $rc -ne 0 ]] || grep -qE '^error' <<<"$out"; then
@@ -300,6 +316,14 @@ for feat in "${COMBOS[@]}"; do
   # the heap to fix a broken scp.
   if [[ "${gap:-0}" -le 0 ]]; then
     fail "$label: could not read _bss_end/_stack_start from the ELF (measured gap ${gap:-?})"
+    continue
+  fi
+  # #67/#101: the C6 image fits only because build.rs widens esp-hal's ROM region to the 6 MiB
+  # partition. Assert the region this link actually used, so an unwidened 4 MiB cap (cargo
+  # 1.100's build-dir layout did exactly that) is named for what it is, never read as code growth.
+  read -r _rom_base rom_len <<<"$(rom_region || echo '0 0')"
+  if [[ "${rom_len:-0}" -ne $(( 0x600000 )) ]]; then
+    fail "$label: ROM region LENGTH is $(printf '0x%x' "${rom_len:-0}"), not the widened 0x600000 (#67/#101)"
     continue
   fi
   # The build STAMP must MATCH THE TREE, not merely be present.
