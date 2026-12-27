@@ -173,6 +173,12 @@ export component WatchShell inherits Window {
     in property <float> voice-level: 0.0;
     in property <string> voice-transcript;
     in property <string> voice-error;
+    in property <int> voice-face-eyes: 0;    // the expression face (#10): crates/emote's FaceParams
+    in property <int> voice-face-mouth: 0;
+    in property <int> voice-face-open: 0;
+    in property <int> voice-face-brow: 0;
+    in property <bool> voice-face-blush: false;
+    in property <bool> voice-face-tear: false;
 
     // Endless LitRPG reader (#story). Four pages behind one overlay; every value
     // is pushed from Rust, which stream-parses the daemon's JSON so nothing large
@@ -927,6 +933,12 @@ export component WatchShell inherits Window {
         level: root.voice-level;
         transcript: root.voice-transcript;
         error-text: root.voice-error;
+        face-eyes: root.voice-face-eyes;
+        face-mouth: root.voice-face-mouth;
+        face-open: root.voice-face-open;
+        face-brow: root.voice-face-brow;
+        face-blush: root.voice-face-blush;
+        face-tear: root.voice-face-tear;
         ptt-pressed => { root.voice-ptt-pressed(); }
         ptt-released => { root.voice-ptt-released(); }
         // Chevron close: clear the flag directly (same as the Theme overlay and
