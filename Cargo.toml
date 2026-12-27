@@ -358,6 +358,7 @@ hunt = { path = "crates/hunt" }
 mesh-elect = { path = "crates/mesh-elect" }
 mesh-flood = { path = "crates/mesh-flood" }
 ota-proto = { path = "crates/ota-proto" }
+emote = { path = "crates/emote" }
 # #518: the OTA target descriptor codec, verdict and scanner (pure, host-tested).
 target-desc = { path = "crates/target-desc" }
 # #28: the AOD pixel-shift schedule (burn-in guard; pure, host-tested).

@@ -61,6 +61,87 @@ impl Emotion {
     }
 }
 
+/// How many eye kinds the component draws.
+pub const EYE_KINDS: usize = 6;
+/// Mouth curve runs -MOUTH_MAX (deepest frown) to MOUTH_MAX (widest smile); 0 is a flat line.
+pub const MOUTH_MAX: i8 = 3;
+/// Mouth opening: 0 closed, 1 a little, OPEN_MAX wide.
+pub const OPEN_MAX: u8 = 2;
+/// Brow slope runs -BROW_MAX (inner ends up, sad) to BROW_MAX (inner ends down, angry); 0 is no brow.
+pub const BROW_MAX: i8 = 2;
+
+/// The eye shapes the component draws. `id()` is the number the Slint side switches on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
+pub enum Eyes {
+    #[default]
+    Dot,
+    ArcUp,
+    ArcDown,
+    Wide,
+    Wink,
+    Flat,
+}
+
+impl Eyes {
+    pub const fn id(self) -> i32 {
+        match self {
+            Eyes::Dot => 0,
+            Eyes::ArcUp => 1,
+            Eyes::ArcDown => 2,
+            Eyes::Wide => 3,
+            Eyes::Wink => 4,
+            Eyes::Flat => 5,
+        }
+    }
+}
+
+/// What the component is told to draw for one emotion: small integers, so the Slint side does no
+/// arithmetic beyond whole-number scaling and the table is checked here on the host.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
+pub struct FaceParams {
+    pub eyes: Eyes,
+    pub mouth: i8,
+    pub open: u8,
+    pub brow: i8,
+    pub blush: bool,
+    pub tear: bool,
+}
+
+const fn fp(eyes: Eyes, mouth: i8, open: u8, brow: i8, blush: bool, tear: bool) -> FaceParams {
+    FaceParams { eyes, mouth, open, brow, blush, tear }
+}
+
+impl Emotion {
+    /// The drawing parameters for this emotion. These are this slice's design choices (nothing
+    /// vendored sets them); the tests pin that the 21 differ and which cue each carries.
+    pub const fn params(self) -> FaceParams {
+        use Eyes::*;
+        match self {
+            Emotion::Neutral => fp(Dot, 0, 0, 0, false, false),
+            Emotion::Happy => fp(ArcUp, 2, 0, 0, false, false),
+            Emotion::Laughing => fp(ArcUp, 3, 2, 0, false, false),
+            Emotion::Funny => fp(ArcUp, 2, 1, 0, false, true),
+            Emotion::Sad => fp(Dot, -2, 0, -1, false, false),
+            Emotion::Angry => fp(Dot, -2, 0, 2, false, false),
+            Emotion::Crying => fp(Dot, -2, 1, -2, false, true),
+            Emotion::Loving => fp(ArcUp, 2, 0, 0, true, false),
+            Emotion::Embarrassed => fp(Dot, 1, 0, -1, true, false),
+            Emotion::Surprised => fp(Wide, 0, 1, 0, false, false),
+            Emotion::Shocked => fp(Wide, 0, 2, -2, false, false),
+            Emotion::Thinking => fp(Dot, -1, 0, 1, false, false),
+            Emotion::Winking => fp(Wink, 2, 0, 0, false, false),
+            Emotion::Cool => fp(Flat, 1, 0, 0, false, false),
+            Emotion::Relaxed => fp(ArcDown, 1, 0, 0, false, false),
+            Emotion::Delicious => fp(ArcUp, 3, 0, 0, false, false),
+            Emotion::Kissy => fp(ArcUp, 0, 1, 0, true, false),
+            Emotion::Confident => fp(Flat, 2, 0, 1, false, false),
+            Emotion::Sleepy => fp(ArcDown, 0, 0, 0, false, false),
+            Emotion::Silly => fp(Wink, 3, 2, 0, false, false),
+            Emotion::Confused => fp(Dot, -1, 0, -1, false, false),
+        }
+    }
+}
+
 /// The voice overlay's phases, numbered as `voice-state` in ui/slint/voice.slint.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum VoicePhase {
