@@ -1,11 +1,11 @@
 # Watch ↔ HA — one-time onboarding (after flashing)
 
-The watch talks **only MQTT** to mosquitto (`10.0.6.11:1883`); two Node-RED flows translate
+The watch talks **only MQTT** to mosquitto (`192.0.2.10:1883`); two Node-RED flows translate
 to/from Home Assistant. Do this **once** and the Climate + Energy screens come alive. ~5 min.
 Full reference: [`README.md`](README.md).
 
 **You need:** Node-RED with `node-red-contrib-home-assistant-websocket`, an HA server config
-already connected, and mosquitto reachable at `10.0.6.11:1883`.
+already connected, and mosquitto reachable at `192.0.2.10:1883`.
 
 > 🔑 **Never inline the mosquitto password.** Pull it from vault when you need it:
 > `bw get password mosquitto` (→ your mosquitto / HA-MQTT item). The commands below fetch it
@@ -19,7 +19,7 @@ already connected, and mosquitto reachable at `10.0.6.11:1883`.
 ## Part 1 — Climate bridge (Nest + minisplits)
 
 1. **Import** — Node-RED → ☰ menu → *Import* → paste [`climate-bridge.flow.json`](climate-bridge.flow.json) → *Import*.
-2. **Broker** — open the **`watch-mqtt (HA mosquitto)`** node → confirm host `10.0.6.11`, port `1883` → *Security* tab → user `jp`, password from vault → *Update*.
+2. **Broker** — open the **`watch-mqtt (HA mosquitto)`** node → confirm host `192.0.2.10`, port `1883` → *Security* tab → user `jp`, password from vault → *Update*.
 3. **HA server** — open **`climate.* changed`** and **`climate.set_* (from msg.payload)`** → in each, re-select your Home Assistant server in the *Server* dropdown (the imported `ha_server_ref` placeholder won't resolve — normal).
 4. **Call-service mapping** — in **`climate.set_* (from msg.payload)`**: leave *Domain* + *Service* blank and set the node to take them **from `msg.payload`** (the "use msg.payload for domain/service/target/data" option — the upstream `parse cmd` node already emits exactly that shape).
 5. **Deploy.** The `climate.* changed` node has *output on connect* on, so it seeds every retained state topic (and the retained `watch/climate/roster`) immediately.
@@ -45,11 +45,11 @@ battery/solar/grid. Same broker, its own client id, so both flows coexist.
 
 ```sh
 # retained state should appear within a few seconds of Deploy
-mosquitto_sub -h 10.0.6.11 -u jp -P "$(bw get password mosquitto)" -t 'watch/climate/#' -v
+mosquitto_sub -h 192.0.2.10 -u jp -P "$(bw get password mosquitto)" -t 'watch/climate/#' -v
 #   → one retained  watch/climate/<entity>/state {...}  per climate entity
 #   → one retained  watch/climate/roster  ["living_room","bedroom",...]
 
-mosquitto_sub -h 10.0.6.11 -u jp -P "$(bw get password mosquitto)" -t 'watch/energy/#'  -v
+mosquitto_sub -h 192.0.2.10 -u jp -P "$(bw get password mosquitto)" -t 'watch/energy/#'  -v
 #   → watch/energy/state {"battery_pct":..,"solar_w":..,"grid_w":..,"charging":..}
 #   → watch/energy/avail online
 ```
@@ -58,11 +58,11 @@ mosquitto_sub -h 10.0.6.11 -u jp -P "$(bw get password mosquitto)" -t 'watch/ene
 
 ```sh
 # set a thermostat's target — <oid> = entity_id minus "climate." (e.g. living_room)
-mosquitto_pub -h 10.0.6.11 -u jp -P "$(bw get password mosquitto)" \
+mosquitto_pub -h 192.0.2.10 -u jp -P "$(bw get password mosquitto)" \
   -t 'watch/climate/<oid>/set' -m '{"set":70}'
 #   → the entity's setpoint changes in HA
 
-mosquitto_pub -h 10.0.6.11 -u jp -P "$(bw get password mosquitto)" \
+mosquitto_pub -h 192.0.2.10 -u jp -P "$(bw get password mosquitto)" \
   -t 'watch/climate/<oid>/set' -m '{"mode":"cool"}'
 #   → the entity's HVAC mode changes in HA
 ```

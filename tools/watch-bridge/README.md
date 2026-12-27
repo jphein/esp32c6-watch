@@ -1,7 +1,7 @@
 # watch-bridge — the watch's voice proxy
 
 `watch_bridge.py` is the LAN HTTP bridge that gives the watch a voice in both
-directions. It runs on **ubox0, `10.0.11.11:8090`** (VLAN 11 "roam" — the network
+directions. It runs on **ubox0, `192.0.2.11:8090`** (VLAN 11 "roam" — the network
 the watch associates to).
 
 ```

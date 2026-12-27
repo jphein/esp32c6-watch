@@ -20,7 +20,7 @@
 #                                      # push. The config's OTA_URL host is a
 #                                      # PER-SEAT reachability bet: the S3-CYD
 #                                      # sits on VLAN8 (iot), from which ubox0's
-#                                      # 10.0.11.11:8000 is FIREWALL-DEAD (the
+#                                      # 192.0.2.11:8000 is FIREWALL-DEAD (the
 #                                      # same per-seat trap as the MQTT broker
 #                                      # leg). Announce a URL reachable from the
 #                                      # TARGET watch's VLAN instead — e.g.

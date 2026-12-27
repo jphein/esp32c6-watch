@@ -6,7 +6,7 @@
 
 ## Context / constraints
 
-- The watch is **plain-HTTP/MQTT-only on the LAN** (no TLS/DNS). MQTT broker = HA mosquitto at `10.0.6.11:1883` (creds baked in gitignored `.cargo/config.toml`).
+- The watch is **plain-HTTP/MQTT-only on the LAN** (no TLS/DNS). MQTT broker = HA mosquitto at `192.0.2.10:1883` (creds baked in gitignored `.cargo/config.toml`).
 - `src/net/mqtt_ha.rs` today is **publish-only** (fire-and-forget QoS-0 burst: CONNECT + PUBLISH×3 + DISCONNECT, plus one retained discovery config for the battery sensor). No SUBSCRIBE.
 - The watch's climate devices are **NOT MQTT-native** (nothing under `homeassistant/climate/#`). Nests + 2 minisplits are behind native HA integrations; 2 more minisplits (Tuya) are not yet integrated.
 - Single 2.4 GHz radio shared between WiFi and the ESP-NOW mesh — WiFi and mesh can't run simultaneously (switch, not coexist). The watch already bursts WiFi (connect → NTP/weather → disconnect → mesh ch6).

@@ -269,7 +269,7 @@ fn a_range_request_head_is_well_formed() {
     let h = request(
         Method::Get,
         Route::Media { n: 1 },
-        [10, 0, 6, 107],
+        [192, 0, 2, 107],
         8093,
         Some((1_000_000, 1_000_511)),
         None,
@@ -278,7 +278,7 @@ fn a_range_request_head_is_well_formed() {
     let s = h.as_str();
     assert!(s.starts_with("GET /media/0001.pcm HTTP/1.1\r\n"), "{s}");
     // A literal dotted quad: no DNS on this device (design §9.1).
-    assert!(s.contains("Host: 10.0.6.107:8093\r\n"), "{s}");
+    assert!(s.contains("Host: 192.0.2.107:8093\r\n"), "{s}");
     assert!(s.contains("Range: bytes=1000000-1000511\r\n"), "{s}");
     assert!(s.contains("Connection: close\r\n"), "{s}");
     assert!(s.ends_with("\r\n\r\n"), "{s}");
@@ -292,7 +292,7 @@ fn a_put_progress_head_carries_the_json_body_headers() {
     let h = request(
         Method::Put,
         Route::Progress,
-        [10, 0, 6, 107],
+        [192, 0, 2, 107],
         8093,
         None,
         Some(body.len()),
@@ -308,7 +308,7 @@ fn a_put_progress_head_carries_the_json_body_headers() {
 #[test]
 fn a_post_notes_head_is_well_formed() {
     let body = encode_note("introduce a rival").unwrap();
-    let h = request(Method::Post, Route::Notes, [10, 0, 6, 107], 8093, None, Some(body.len()))
+    let h = request(Method::Post, Route::Notes, [192, 0, 2, 107], 8093, None, Some(body.len()))
         .unwrap();
     assert!(h.as_str().starts_with("POST /api/notes HTTP/1.1\r\n"));
 }

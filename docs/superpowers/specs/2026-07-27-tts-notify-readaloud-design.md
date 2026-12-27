@@ -35,7 +35,7 @@ voice" from the existing STT integration.
 `src/net/voice_stt.rs` does **not** talk to Azure. It talks to a LAN bridge:
 
 ```
-watch ──plain HTTP, no TLS, no DNS──> 10.0.11.11:8090  (ubox0, VLAN 11)
+watch ──plain HTTP, no TLS, no DNS──> 192.0.2.11:8090  (ubox0, VLAN 11)
         POST /stt  Transfer-Encoding: chunked
         body: raw mono 16 kHz s16le PCM
         <── 200 {"text": "..."}
@@ -124,7 +124,7 @@ it. This is the central architectural choice of the design.
         ▼
   main loop ── voice_tts::speak_text() ──────────────────────────┐
         │                                                        │
-        │  POST /tts {"text":"..."}   plain HTTP, 10.0.11.11:8090 │
+        │  POST /tts {"text":"..."}   plain HTTP, 192.0.2.11:8090 │
         ▼                                                        │
   watch_bridge.py (ubox0)                                        │
         │  1. compose SSML (escaped)                             │
@@ -170,7 +170,7 @@ New route in `watch_bridge.py`, alongside `/stt`. Same port, same process, same 
 
 ```
 POST /tts HTTP/1.1
-Host: 10.0.11.11:8090
+Host: 192.0.2.11:8090
 Content-Type: application/json
 Content-Length: <n>
 Connection: close

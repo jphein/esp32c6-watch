@@ -64,6 +64,14 @@ if [[ ! -f .cargo/config.toml ]]; then
   exit 2
 fi
 
+# A real build must set every LAN variable (OTA_URL, SCRY_HOST, MQTT_BROKER, STT_BRIDGE_IP, STORY_DAEMON_HOST,
+# STORY_DAEMON_IP): unset, each compiles in a documentation address that routes nowhere and the feature fails on
+# the device. CI sets LAN_ADDR_EXAMPLES_OK=1 (a real build must not). Names only are printed, never a value.
+if ! lan_env=$(tools/lan-env-check.sh 2>&1); then
+  echo "preflight: $lan_env" >&2
+  exit 2
+fi
+
 BUILDER=cargo
 SKIP_TESTS=0
 TESTS_ONLY=0
@@ -254,6 +262,47 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
   else
     fail "board constants with no reader: $(grep -c '^UNREAD' <<<"$audit") (tools/board-consts-audit.sh)"
     grep -E '^(UNREAD|UNKNOWN)' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
+
+  # No private-range LAN address in any tracked file (public repo; the real
+  # addresses live in the gitignored .cargo/config.toml). Text scan, no build.
+  note "LAN addresses (tools/lan-addr-audit.sh)"
+  if audit=$(tools/lan-addr-audit.sh 2>&1); then
+    pass "no private-range address in tracked files"
+  else
+    fail "LAN address in a tracked file (tools/lan-addr-audit.sh)"
+    head -8 <<<"$audit" | sed 's/^/        /'
+  fi
+  note "LAN env check rows (tools/test-lan-env-check.sh)"
+  if audit=$(tools/test-lan-env-check.sh 2>&1); then
+    pass "lan-env-check: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "lan-env-check rows"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
+  note "config [env] change rebuilds (tools/test-env-rebuild.sh)"
+  if audit=$(tools/test-env-rebuild.sh 2>&1); then
+    pass "cargo rebuilds when a .cargo/config.toml [env] value changes: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "config [env] change is not rebuilt"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
+  note "LAN audit rows (tools/test-lan-addr-audit.sh)"
+  if audit=$(tools/test-lan-addr-audit.sh 2>&1); then
+    pass "lan-addr-audit: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "lan-addr-audit rows"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
+
+  # A malformed LAN address in the build environment must fail the BUILD (a const
+  # panic in crates/build-addr). Proved on the host with plain rustc, no firmware build.
+  note "build-env address parse (tools/test-buildcfg-const.sh)"
+  if audit=$(tools/test-buildcfg-const.sh 2>&1); then
+    pass "malformed build-env address fails the build: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "build-env address const check"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
   fi
 fi
 

@@ -360,6 +360,8 @@ mesh-flood = { path = "crates/mesh-flood" }
 ota-proto = { path = "crates/ota-proto" }
 emote = { path = "crates/emote" }
 echo-safe = { path = "crates/echo-safe" }
+# Flow 4f5a2bf9: compile-time dotted-quad parser for the LAN addresses read from the build env (host-tested).
+build-addr = { path = "crates/build-addr" }
 # #518: the OTA target descriptor codec, verdict and scanner (pure, host-tested).
 target-desc = { path = "crates/target-desc" }
 # #28: the AOD pixel-shift schedule (burn-in guard; pure, host-tested).
@@ -404,6 +406,8 @@ slint-build = "1.17.1"
 # its corpus twice and both copies drifted. Zero-dependency and `no_std`, so it
 # builds for the host as a build-dep and for riscv as a normal dep.
 sigil-id = { path = "crates/sigil-id" }
+# Flow 4f5a2bf9: LAN_VARS and the unset-variable warnings build.rs prints.
+build-addr = { path = "crates/build-addr" }
 
 # Vendored fork of Slint's software renderer with ONE local patch: even-grid
 # dirty-region alignment for the CO5300's CASET/RASET window restrictions

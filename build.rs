@@ -1,4 +1,5 @@
 fn main() {
+    lan_env_warnings();
     linker_be_nice();
     widen_rom_region();
     stamp_build_sigil();
@@ -451,4 +452,24 @@ fn linker_be_nice() {
         "cargo:rustc-link-arg=--error-handling-script={}",
         std::env::current_exe().unwrap().display()
     );
+}
+
+/// One `cargo:warning=` per LAN build variable that is unset or empty (a documentation address is compiled in
+/// instead; Flow 4f5a2bf9), and a rebuild when any of them changes. `tools/preflight.sh` turns the same state into
+/// a failure for a real build (`tools/lan-env-check.sh`); the warning is for a plain `cargo build`. Only the
+/// variable's NAME is ever printed.
+fn lan_env_warnings() {
+    for v in build_addr::LAN_VARS {
+        println!("cargo:rerun-if-env-changed={v}");
+    }
+    let vals: Vec<(&str, String)> = build_addr::LAN_VARS
+        .iter()
+        .map(|v| (*v, std::env::var(v).unwrap_or_default()))
+        .collect();
+    let mut out = String::new();
+    let _ = build_addr::unset_warnings(
+        |name| vals.iter().find(|(v, _)| *v == name).map(|(_, s)| s.as_str()),
+        &mut out,
+    );
+    print!("{out}");
 }
