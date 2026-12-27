@@ -323,7 +323,7 @@ async fn run(
     let manifest = {
         let mut murl = alloc::string::String::from(url);
         murl.push_str(".manifest");
-        println!("[OTA] GET {murl} (signed manifest)");
+        println!("[OTA] GET {} (signed manifest)", echo_safe::Escaped(&murl));
         let body = http_get_small(stack, &murl, 512).await?;
         parse_manifest(&body)?
     };
@@ -340,7 +340,7 @@ async fn run(
 
     // --- HTTP GET ------------------------------------------------------------
     let (addr, port, host, path) = parse_url(url)?;
-    println!("[OTA] GET {url}");
+    println!("[OTA] GET {}", echo_safe::Escaped(url));
 
     // No blanket socket inactivity timeout — every await below carries its own
     // explicit STALL_TIMEOUT so the error can NAME the phase that went quiet
