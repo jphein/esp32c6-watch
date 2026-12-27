@@ -81,6 +81,11 @@ fn documentation_values_count_as_unset() {
 fn near_misses_are_real_values() {
     for v in [
         "192.0.20.9",
+        "x.192.0.2.10",
+        "192.0.2.1000",
+        "198.51.100.1234",
+        "192.0.2.",
+        "see 203.0.113. now",
         "192.0.22.1",
         "1192.0.2.1",
         "192.0.2",
@@ -101,5 +106,5 @@ fn near_misses_are_real_values() {
 fn is_example_agrees_with_the_warning() {
     assert!(build_addr::is_example("192.0.2.1"));
     assert!(build_addr::is_example("http://203.0.113.5:80/"));
-    assert!(!build_addr::is_example("10.1.2.3"));
+    assert!(!build_addr::is_example("100.64.1.2"));
 }

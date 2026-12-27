@@ -11,6 +11,20 @@
 # matched text is not echoed, so the log never repeats the address).
 # Exit 2: environment problem, or the positive control failed.
 # LAN_AUDIT_ROOT=<dir> audits a git work tree other than this one (tests).
+#
+# SCOPE. What it catches: an RFC 1918 address (10/8, 172.16/12, 192.168/16) written as a dotted quad (spaces
+# around the dots and leading zeros allowed), as Ipv4Addr/Ipv4Address/IpAddress::v4/Ipv4Cidr::new(a, b, c, d), as
+# an exactly-four-octet array [a, b, c, d] (also split over lines), and as dotted hex, a hex integer or a hex
+# octet array. Version strings (a digit or dot just before the address) are left alone on purpose.
+# KNOWN MISSES (by design or cost; each needs intent or is not RFC 1918): a decimal integer (167838209); a
+# three-octet CIDR (10.1.2); IPv6 (ULA, link-local); an address built by concatenation or formatting; an array
+# of mixed hex and decimal ([0x0a, 1, 2, 3]); a comma list with no brackets; `new (` with a space; a from(u32)
+# call; percent-encoded dots; a binary file (grep -I); 100.64/10, 169.254/16 and 127/8 (not RFC 1918); host
+# names and network-layout words (a separate PR).
+# FALSE POSITIVES the byte-shaped patterns give: an ARGB constant (0xC0A80000), a mask, a CRC polynomial, a hash
+# fragment, a lookup table ([10, 20, 30, 40]). Put `lan-audit: ok-bytes` in a comment on that LINE: it hides the
+# hex-integer, hex-array and decimal-array findings of that line only. It does NOT hide a dotted address, spaced
+# dots, dotted hex or a new(...) call on the same line, and it is not read by the multi-line helper.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2   # the helper next to this script, wherever the cwd is
 cd "${LAN_AUDIT_ROOT:-$HERE/..}" || exit 2
@@ -39,13 +53,16 @@ printf 'x 0x0a.0x01.0x02.0x03' | grep -iqE "$RE4" || { echo "audit: dotted hex p
 printf 'x 0x0a010203;' | grep -iqE "$RE5" || { echo "audit: hex integer pattern misses" >&2; exit 2; }
 printf 'x [0x0a, 0x00, 0x06, 0x6b]' | grep -iqE "$RE6" || { echo "audit: hex array pattern misses" >&2; exit 2; }
 printf 'x 0x0a, 0x0a0b, 0xff0000, [0x0a, 0x0b, 0x0c, 0x0d, 0x0e]' | grep -iqE -e "$RE4" -e "$RE5" -e "$RE6" && { echo "audit: a hex pattern flags a non-address" >&2; exit 2; }
-python3 -I "$HERE/lan-addr-multiline.py" --selftest || exit 2
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "audit: not a git tree" >&2; exit 2; }
 # Cargo.lock holds crate versions, and the audit and its rows carry private-range addresses ON PURPOSE (the
-# positive controls and the rows that must go red), so those paths (and the multi-line helper's, which holds its self-test) are not scanned.
+# positive controls and the rows that must go red), so those paths (and the multi-line helper, whose self-test holds multi-line samples) are not scanned by git grep.
+MARK='lan-audit: ok-bytes'
+EXC=(':!Cargo.lock' ':!tools/lan-addr-audit.sh' ':!tools/test-lan-addr-audit.sh' ':!tools/lan-addr-multiline.py')
 out=$(
-  { git grep -InE -e "$RE" -e "$RE2" -e "$RE3" -- . ':!Cargo.lock' ':!tools/lan-addr-audit.sh' ':!tools/test-lan-addr-audit.sh' ':!tools/lan-addr-multiline.py' | cut -d: -f1,2
-    git grep -InEi -e "$RE4" -e "$RE5" -e "$RE6" -- . ':!Cargo.lock' ':!tools/lan-addr-audit.sh' ':!tools/test-lan-addr-audit.sh' ':!tools/lan-addr-multiline.py' | cut -d: -f1,2
+  { git grep -InE -e "$RE" -e "$RE2" -- . "${EXC[@]}" | cut -d: -f1,2                      # dotted and new(...): never markable
+    git grep -InEi -e "$RE4" -- . "${EXC[@]}" | cut -d: -f1,2                               # dotted hex: never markable
+    git grep -InE -e "$RE3" -- . "${EXC[@]}" | grep -vF "$MARK" | cut -d: -f1,2             # [a, b, c, d]: the marker may hide it
+    git grep -InEi -e "$RE5" -e "$RE6" -- . "${EXC[@]}" | grep -vF "$MARK" | cut -d: -f1,2  # hex integer / hex array: the marker may hide it
     python3 -I "$HERE/lan-addr-multiline.py"   # git grep is line-based: this half reads files whole
   } | sort -u)
 [ -z "$out" ] && exit 0

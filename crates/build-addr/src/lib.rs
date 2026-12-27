@@ -61,12 +61,56 @@ pub const LAN_VARS: &[&str] = &[
     "STORY_DAEMON_IP",
 ];
 
-/// True for a value that is a documentation placeholder, not a setting (stub: the next commit fills it in).
-pub fn is_example(_v: &str) -> bool {
+/// True for a value that is a documentation placeholder, not a setting: it holds an IPv4 address in an RFC 5737
+/// range (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24), or its host name ends in a reserved label (`.example`,
+/// `.invalid`, `.test`, RFC 2606). A build that "sets" one of these still dials nowhere.
+pub fn is_example(v: &str) -> bool {
+    has_doc_addr(v.as_bytes()) || has_reserved_host(v)
+}
+
+fn has_doc_addr(b: &[u8]) -> bool {
+    const PREFIXES: [&[u8]; 3] = [b"192.0.2.", b"198.51.100.", b"203.0.113."];
+    let mut i = 0;
+    while i < b.len() {
+        // an address starts here only if no digit or dot sits directly before it (not "1192.0.2.1", not "x.192.0.2.1")
+        let fresh = i == 0 || !(b[i - 1].is_ascii_digit() || b[i - 1] == b'.');
+        if fresh {
+            for p in PREFIXES {
+                if b[i..].starts_with(p) {
+                    // the last octet: one to three digits, then not another digit
+                    let mut k = i + p.len();
+                    let mut digits = 0;
+                    while k < b.len() && b[k].is_ascii_digit() {
+                        digits += 1;
+                        k += 1;
+                    }
+                    if (1..=3).contains(&digits) {
+                        return true;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
     false
 }
 
-/// Write one `cargo:warning=` line per unset (or empty) variable of [`LAN_VARS`] and return how many. `get`
+fn has_reserved_host(v: &str) -> bool {
+    let rest = match v.find("://") {
+        Some(k) => &v[k + 3..],
+        None => v,
+    };
+    let end = rest.find([':', '/', '?', '#']).unwrap_or(rest.len());
+    let host = rest[..end].as_bytes();
+    for tail in [&b".example"[..], b".invalid", b".test"] {
+        if host.len() > tail.len() && host[host.len() - tail.len()..].eq_ignore_ascii_case(tail) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Write one `cargo:warning=` line per unset, empty or documentation-valued variable of [`LAN_VARS`] and return how many. `get`
 /// answers "what is this variable's value"; a value is never written, only the variable's name.
 pub fn unset_warnings<'a>(
     get: impl Fn(&str) -> Option<&'a str>,
@@ -74,7 +118,7 @@ pub fn unset_warnings<'a>(
 ) -> Result<usize, core::fmt::Error> {
     let mut n = 0;
     for v in LAN_VARS {
-        if get(v).is_none_or(|s| s.is_empty()) {
+        if get(v).is_none_or(|s| s.is_empty() || is_example(s)) {
             writeln!(out, "cargo:warning={v} unset, using documentation address")?;
             n += 1;
         }

@@ -53,6 +53,28 @@ mkroot $SIX; sed -i 's/^STT_BRIDGE_IP=.*/STT_BRIDGE_IP="203.0.113.7"/' "$work/r/
 { [ $RC -eq 1 ] && grep -q STT_BRIDGE_IP <<<"$OUT"; } && ok "a 203.0.113.x value counts as unset: red" || bad "203.0.113.x value: red (rc=$RC)"
 mkroot $SIX; sed -i 's/^STORY_DAEMON_HOST=.*/STORY_DAEMON_HOST="story-daemon.example"/' "$work/r/.cargo/config.toml"; run
 { [ $RC -eq 1 ] && grep -q STORY_DAEMON_HOST <<<"$OUT"; } && ok "the reserved .example host counts as unset: red" || bad ".example host: red (rc=$RC)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="1192.0.2.10:7787"/' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a digit before 192.0.2 makes it another address: green" || bad "1192.0.2.x: green (rc=$RC)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="x.192.0.2.10:7787"/' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a dot before 192.0.2 makes it another address: green" || bad "x.192.0.2.x: green (rc=$RC)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="192.0.2.1000:7787"/' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a four-digit last octet is not a documentation address: green" || bad "192.0.2.1000: green (rc=$RC)"
+mkroot $SIX; sed -i 's/^STORY_DAEMON_HOST=.*/STORY_DAEMON_HOST="host.invalid"/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q STORY_DAEMON_HOST <<<"$OUT"; } && ok "the reserved .invalid host counts as unset: red" || bad ".invalid host: red (rc=$RC)"
+mkroot $SIX; sed -i 's/^STORY_DAEMON_HOST=.*/STORY_DAEMON_HOST="host.test"/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q STORY_DAEMON_HOST <<<"$OUT"; } && ok "the reserved .test host counts as unset: red" || bad ".test host: red (rc=$RC)"
+mkroot $SIX; sed -i 's|^OTA_URL=.*|OTA_URL="http://story.example/x"|' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q OTA_URL <<<"$OUT"; } && ok "an .example host inside a URL counts as unset: red" || bad ".example host in a URL: red (rc=$RC)"
+mkroot $SIX; sed -i 's|^OTA_URL=.*|OTA_URL="http://story.example:8093/x"|' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q OTA_URL <<<"$OUT"; } && ok "an .example host with a port counts as unset: red" || bad ".example host with a port: red (rc=$RC)"
+mkroot $SIX; sed -i 's|^STORY_DAEMON_HOST=.*|STORY_DAEMON_HOST="example.com"|' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "example.com is not a reserved label here: green" || bad "example.com: green (rc=$RC)"
+mkroot $SIX; sed -i '/^SCRY_HOST=/d' "$work/r/.cargo/config.toml"; sed -i '/^\[env\]/a SCRY_HOST.value = "VAL_dv"' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "NAME.value inside [env] is set: green" || bad "NAME.value in [env]: green (rc=$RC)"
+mkroot $SIX; sed -i "s/^SCRY_HOST=.*/SCRY_HOST='VAL_lit'/" "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a single-quoted literal value is set: green" || bad "single-quoted value: green (rc=$RC)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST = { force = true }/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "an inline table with no value key is not set: red" || bad "inline table without value: red (rc=$RC)"
 mkroot $SIX; run MQTT_BROKER=192.0.2.1:1883
 [ $RC -eq 0 ] && ok "a process example value does not override a real config value: green" || bad "process value over config (rc=$RC)"
 mkroot OTA_URL SCRY_HOST MQTT_BROKER STT_BRIDGE_IP STORY_DAEMON_IP; run STORY_DAEMON_HOST=story.example
