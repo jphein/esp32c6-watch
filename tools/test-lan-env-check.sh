@@ -252,6 +252,117 @@ rm -rf "$work/.cargo"
 mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config $'[env]\nSTORY_DAEMON_IP = "x"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
 { [ $RC -eq 1 ] && grep -q STORY_DAEMON_IP <<<"$OUT"; } && ok "the legacy config file in CARGO_HOME defining a LAN name: refused" || bad "legacy home layer: refused (rc=$RC)"
 rm -rf "$work/home"
+# ---- #153: [[include]] tables, the include message for a layer, CRLF, an unreadable layer file
+mkroot $SIX; printf '[[include]]\npath = "extra.toml"\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "[[include]] in the repo config: refused, named, target not echoed" || bad "[[include]] repo: refused (rc=$RC: $OUT)"
+mkroot $SIX; printf '[include]\npath = "extra.toml"\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT"; } && ok "[include] (one bracket) in the repo config: refused" || bad "[include] repo: refused (rc=$RC: $OUT)"
+mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml $'[[include]]\npath = "extra.toml"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT" && ! grep -q "line include" <<<"$OUT"; } && ok "[[include]] in the home layer: refused, and the message names the include" || bad "[[include]] home layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/home"
+mkroot $SIX; layer "$work" config.toml $'include = "extra.toml"\n[env]\nESP_LOG = "x"'; run
+{ [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && ! grep -q "line include" <<<"$OUT"; } && ok "an include key in a parent layer: the message names the include, not 'line include'" || bad "include key parent layer message (rc=$RC: $OUT)"
+rm -rf "$work/.cargo"
+mkroot $SIX; layer "$work" config.toml $'[build]\nx = "include"'; run
+[ $RC -eq 0 ] && ok "the word include as a value in a layer is not an include: green" || bad "include as a value: green (rc=$RC: $OUT)"
+rm -rf "$work/.cargo"
+# CRLF line endings are read like LF ones
+mkroot $SIX; sed -i 's/$/\r/' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a CRLF repo config with all six set: green" || bad "CRLF repo config: green (rc=$RC: $OUT)"
+mkroot $SIX; sed -i 's/$/\r/' "$work/r/.cargo/config.toml"; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="192.0.2.5"\r/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "a CRLF config with an example value: still red" || bad "CRLF example value: red (rc=$RC: $OUT)"
+mkroot $SIX; layer "$work" config.toml $'[env]\r\nOTA_URL = "x"\r'; run
+{ [ $RC -eq 1 ] && grep -q OTA_URL <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "a CRLF parent layer defining a LAN name: refused" || bad "CRLF layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/.cargo"
+# a layer file that exists but cannot be read: refused
+if [ "$(id -u)" = 0 ]; then ok "unreadable layer file: skipped as root (root reads mode 000)"; else
+  mkroot $SIX; layer "$work" config.toml $'[env]\nESP_LOG = "x"'; chmod 000 "$work/.cargo/config.toml"; run
+  { [ $RC -eq 1 ] && grep -qi "cannot be read" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "a parent layer file that cannot be read: refused" || bad "unreadable layer: refused (rc=$RC: $OUT)"
+  chmod 600 "$work/.cargo/config.toml"; rm -rf "$work/.cargo"
+fi
+# ---- #155 r2: quoted include headers, a byte-order mark, the CR of the value parser
+for hdr in '[["include"]]' "[['include']]"; do
+  mkroot $SIX; printf '%s\npath = "extra.toml"\n' "$hdr" >>"$work/r/.cargo/config.toml"; run
+  { [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "the quoted header $hdr in the repo config: refused" || bad "quoted include header $hdr, repo: refused (rc=$RC: $OUT)"
+done
+mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml $'[["include"]]\npath = "extra.toml"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "a quoted [[\"include\"]] in the home layer: refused" || bad "quoted include header, home layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/home"
+mkroot $SIX; printf '[["other"]]\nx = 1\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a quoted header that is not include is not an include: green" || bad "quoted other header: green (rc=$RC: $OUT)"
+BOM=$(printf '\357\273\277')
+mkroot $SIX; { printf '%s%s\n' "$BOM" 'include = "extra.toml"'; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "a byte-order mark before an include key in the repo config: refused" || bad "BOM before include key, repo: refused (rc=$RC: $OUT)"
+mkroot $SIX; { printf '%s%s\n' "$BOM" '[[include]]'; printf 'path = "extra.toml"\n'; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT"; } && ok "a byte-order mark before [[include]] in the repo config: refused" || bad "BOM before [[include]], repo: refused (rc=$RC: $OUT)"
+mkroot $SIX; { printf '%s%s\n' "$BOM" '[env]'; tail -n +2 "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a byte-order mark before [env] with all six set: green (the value parser reads it)" || bad "BOM before [env]: green (rc=$RC: $OUT)"
+mkroot $SIX; mkdir -p "$work/home"; mkdir -p "$work/home/.cargo"; { printf '%s%s\n' "$BOM" 'include = "extra.toml"'; printf '[env]\nESP_LOG = "x"\n'; } >"$work/home/.cargo/config.toml"; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "a byte-order mark before an include key in the home layer: refused" || bad "BOM before include key, home layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/home"
+# CRLF, example value + force = true while the process holds a real value: the config decides, so it is unset
+mkroot $SIX; sed -i '/^OTA_URL=/d' "$work/r/.cargo/config.toml"; printf 'OTA_URL.value = "192.0.2.5"\nOTA_URL.force = true\n' >>"$work/r/.cargo/config.toml"
+sed -i 's/$/\r/' "$work/r/.cargo/config.toml"; run OTA_URL=real-value
+{ [ $RC -eq 1 ] && grep -q "unset: OTA_URL" <<<"$OUT"; } && ok "a CRLF config with an example value and force = true beats a real process value: unset" || bad "CRLF force row: unset (rc=$RC: $OUT)"
+# ---- #155 r3: a backslash (a \u escape) in a quoted key or table name is refused, undecoded
+for esc in '[["\u0069nclude"]]' '[["incl\u0075de"]]' '["\u0065nv"]'; do
+  mkroot $SIX; printf '%s\npath = "extra.toml"\n' "$esc" >>"$work/r/.cargo/config.toml"; run
+  { [ $RC -eq 1 ] && grep -q "backslash" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "the escaped header $esc in the repo config: refused" || bad "escaped header $esc, repo: refused (rc=$RC: $OUT)"
+done
+for key in '"\u0069nclude"' '"incl\u0075de"'; do
+  mkroot $SIX; { printf '%s = [{ path = "extra.toml" }]\n' "$key"; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run
+  { [ $RC -eq 1 ] && grep -q "backslash" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "the escaped top-level key $key in the repo config: refused" || bad "escaped key $key, repo: refused (rc=$RC: $OUT)"
+done
+mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml $'"\\u0069nclude" = ["extra.toml"]\n[env]\nESP_LOG = "x"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -qi "parent or home" <<<"$OUT" && grep -q "line 1" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "an escaped include key in the home layer: refused, by line number" || bad "escaped key, home layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/home"
+mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml $'[["incl\\u0075de"]]\npath = "extra.toml"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -qi "parent or home" <<<"$OUT" && grep -q "line 1" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "an escaped include header in the home layer: refused, by line number" || bad "escaped header, home layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/home"
+# negative controls: a backslash in a VALUE, or in a comment, is not a key
+mkroot $SIX; sed -i 's/^ESP_LOG=.*/ESP_LOG="C:\\temp\\x"/' "$work/r/.cargo/config.toml"; printf 'note = "a\\b"\n[build]\nx = "q\\u0069"\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a backslash inside a value is not a key: green" || bad "backslash in a value: green (rc=$RC: $OUT)"
+mkroot $SIX; printf '[build] # C:\\dir\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a backslash in a header comment is not in the name: green" || bad "backslash in a header comment: green (rc=$RC: $OUT)"
+# the byte-order mark under a UTF-8 locale (the check runs its awks under LC_ALL=C; mawk is byte-based, so this row cannot tell
+# that setting apart on mawk: it pins the behaviour for an awk that is not)
+mkroot $SIX; { printf '%s%s\n' "$BOM" 'include = "extra.toml"'; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run LC_ALL=C.UTF-8
+{ [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT"; } && ok "a byte-order mark before an include key under a UTF-8 locale: refused" || bad "BOM under a UTF-8 locale: refused (rc=$RC: $OUT)"
+# ---- #155 r4: a line inside a multi-line value is part of the value, never a table header or a key
+prepend() {  # prepend <text>: put top-level lines before the [env] table of the repo config
+  { printf '%b' "$1"; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"
+}
+for form in 'array|x = [\n[1],\n]\n' 'triple double quote|x = """\n[build]\n"""\n' "triple single quote|x = '''\n[build]\n'''\n"; do
+  name=${form%%|*}; text=${form#*|}
+  mkroot $SIX; prepend "$text"'include = ["extra.toml"]\n'; run
+  { [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "an include after a multi-line $name value is not hidden: refused" || bad "multi-line $name hides include, repo: refused (rc=$RC: $OUT)"
+  mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml "$(printf '%b' "$text"'include = ["extra.toml"]\n')"; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+  { [ $RC -eq 1 ] && grep -qi "parent or home" <<<"$OUT" && grep -q "has an include" <<<"$OUT"; } && ok "an include after a multi-line $name value in a home layer: refused" || bad "multi-line $name hides include, home layer: refused (rc=$RC: $OUT)"
+  rm -rf "$work/home"
+  mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml "$(printf '%b' "$text"'env.OTA_URL = "VAL_hidden"\n')"; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+  { [ $RC -eq 1 ] && grep -q "defined in a parent or home" <<<"$OUT" && grep -q OTA_URL <<<"$OUT" && ! grep -q VAL_hidden <<<"$OUT"; } && ok "an env.NAME after a multi-line $name value in a home layer: refused, name only" || bad "multi-line $name hides env.X, home layer: refused (rc=$RC: $OUT)"
+  rm -rf "$work/home"
+done
+# a quote character inside a triple-quoted string does not end it
+mkroot $SIX; prepend 'x = """\nsaid "hi" and left\n[build]\n"""\ninclude = ["extra.toml"]\n'; run
+{ [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "a quote inside a multi-line string does not end it: the include after it is refused" || bad "quote inside a multi-line string: refused (rc=$RC: $OUT)"
+# the parser reads the same way: an [env] line INSIDE a string is not a setting
+mkroot SCRY_HOST MQTT_BROKER STT_BRIDGE_IP STORY_DAEMON_HOST STORY_DAEMON_IP; printf '[other]\nnote = """\n[env]\nOTA_URL = "VAL_fake"\n"""\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "unset:.*OTA_URL" <<<"$OUT"; } && ok "an [env] line inside a multi-line string sets nothing: OTA_URL unset" || bad "[env] inside a string: unset (rc=$RC: $OUT)"
+# a multi-line value that is NOT hiding anything stays green
+mkroot $SIX; printf '[build]\nrustflags = [\n  "-C", "x",\n  ["y"],\n]\nnote = """\nplain words\n"""\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a multi-line array and string in another table: green" || bad "multi-line values in another table: green (rc=$RC: $OUT)"
+mkroot $SIX; prepend 'note = """\ninclude = ["extra.toml"]\n"""\n'; run
+[ $RC -eq 0 ] && ok "the word include inside a multi-line string is not an include: green" || bad "include inside a string: green (rc=$RC: $OUT)"
+# a multi-line value under [env] is still refused, by its first line only
+mkroot $SIX; printf '[env]\nOTA_URL = [\n"a",\n]\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "cannot read line" <<<"$OUT"; } && ok "a multi-line value under [env]: still refused" || bad "multi-line value under [env]: refused (rc=$RC: $OUT)"
+# the exit code of a home layer defining a LAN name, in both spellings the header promises 1 for
+for body in $'[env]\nOTA_URL = "VAL_h"' 'env.OTA_URL = "VAL_h"'; do
+  mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml "$body"; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+  { [ $RC -eq 1 ] && grep -q "defined in a parent or home" <<<"$OUT" && grep -q OTA_URL <<<"$OUT"; } && ok "a home layer defining a LAN name ($body): exit 1, name only" || bad "home layer ($body): exit 1 (rc=$RC: $OUT)"
+  rm -rf "$work/home"
+done
 rm -rf "$work/.cargo"
 mkroot $SIX; run LAN_ADDR_EXAMPLES_OK=1
 [ $RC -eq 0 ] && ok "the examples switch still short-circuits" || bad "switch (rc=$RC)"

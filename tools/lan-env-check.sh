@@ -24,10 +24,20 @@
 # the six names under [env] (names only, never a path or a value). Not read: `cargo --config` on the command line,
 # CARGO_* settings that move the config search.
 #
-# UNREADABLE CONFIG: this tree's .cargo/config.toml with an `include` key (not followed), or with an [env] line the
-# parser does not read (a quoted key, [env."NAME"], a multi-line or triple-quoted value, a stray line), is REFUSED,
-# naming the key or the line number, never a value. Parent and home layers are walked from the physical path
-# (pwd -P) and refused the same way for an [env] line they hold that cannot be read.
+# UNREADABLE CONFIG, REFUSED (names, key names and line numbers only, never a value or a path):
+#   - an `include` in ANY layer (this tree's config, a parent's, CARGO_HOME's), in any spelling Cargo follows: a key
+#     (`include = "x"`, an array, an array of inline tables), a table `[include]` or `[[include]]`, quoted or not
+#     (`[["include"]]`, `[['include']]`); the included file is not followed, so a name could hide in it;
+#   - a backslash in a quoted key or table name (`"\u0069nclude" = ...`, `[["incl\u0075de"]]`, `["\u0065nv"]`): TOML decodes
+#     the escape, so the name could spell include or env; it is refused undecoded, never interpreted;
+#   - an [env] line the parser does not read (a quoted key, [env."NAME"], a multi-line or triple-quoted value, a
+#     stray line), in this tree's config or in a layer;
+#   - a layer file that exists and cannot be read (a name could hide in it).
+# MULTI-LINE VALUES: a value that goes on past its own line (an array, an inline table, a """ or ''' string) is tracked, in
+# the refusal scan and in the parser alike, so a continuation line that looks like a table header or a key is part of the
+# value and hides nothing. A multi-line value under [env] is still refused (the parser reads one-line values only).
+# CRLF line endings and a UTF-8 byte-order mark on the first line are read like plain LF files (Cargo accepts both).
+# Parent and home layers are walked from the physical path (pwd -P).
 # Exit 0: all set, or LAN_ADDR_EXAMPLES_OK=1 (CI and example builds, which compile the documentation addresses on
 #   purpose; a real build must NOT set it). Exit 1: names only, never a value: "lan-env: unset: NAME ..." and/or
 #   "lan-env: defined in a parent or home cargo config: NAME ...". Exit 2: no config file, or LAN_VARS unreadable.
@@ -44,10 +54,49 @@ if [ "${LAN_ADDR_EXAMPLES_OK:-}" = 1 ]; then
   echo "lan-env: LAN_ADDR_EXAMPLES_OK=1, documentation addresses allowed (never for a real build)"
   exit 0
 fi
+# scanfn: the multi-line value tracker, put in front of both awk programs below (one copy).
+scanfn='  # Multi-line values: a line inside an open array, inline table or triple-quoted string is part of the value, never a
+  # table header or a key (#155 r4: a "[build]" line inside a value hid every later line, an include among them).
+  function scan(s,   i, n, c) {          # walk one piece of a value, updating instr (open triple quote) and depth
+    n = length(s); i = 1
+    while (i <= n) {
+      c = substr(s, i, 1)
+      if (instr != "") {
+        if (instr == "\"\"\"" && c == "\\") { i += 2; continue }
+        if (substr(s, i, 3) == instr) { instr = ""; i += 3; continue }
+        i++; continue
+      }
+      if (c == "#") return
+      if (substr(s, i, 3) == "\"\"\"") { instr = "\"\"\""; i += 3; continue }
+      if (substr(s, i, 3) == "\047\047\047") { instr = "\047\047\047"; i += 3; continue }
+      if (c == "\"") { i++; while (i <= n && substr(s, i, 1) != "\"") { if (substr(s, i, 1) == "\\") i++; i++ } i++; continue }
+      if (c == "\047") { i++; while (i <= n && substr(s, i, 1) != "\047") i++; i++; continue }
+      if (c == "[" || c == "{") depth++
+      else if (c == "]" || c == "}") depth--
+      i++
+    }
+  }
+  function valuepart(l,   i, c, q) {     # the text after the first = outside quotes, or "" when there is none
+    q = ""
+    for (i = 1; i <= length(l); i++) {
+      c = substr(l, i, 1)
+      if (q != "") { if (c == "\\" && q == "\"") i++; else if (c == q) q = "" }
+      else if (c == "\"" || c == "\047") q = c
+      else if (c == "#") return ""
+      else if (c == "=") return substr(l, i + 1)
+    }
+    return ""
+  }
+  function begin(l,   v) {               # a key line: does its value go on onto the next line?
+    v = valuepart(l); instr = ""; depth = 0
+    if (v != "") scan(v)
+    cont = (instr != "" || depth > 0)
+  }
+'
 # parse <file>: "NAME<TAB>VALUE<TAB>FORCE" for every [env] entry of one config file (VALUE may be empty; the last
 # assignment of a name wins; FORCE is 1 only for the bare word true outside a string).
 parse() {
-  awk '
+  LC_ALL=C awk "$scanfn"'
   function strval(v,   m) {
     if (v ~ /^\{/) {
       if (match(v, /value[ \t]*=[ \t]*"[^"]*"/) || match(v, /value[ \t]*=[ \t]*'"'"'[^'"'"']*'"'"'/)) {
@@ -69,6 +118,10 @@ parse() {
   function setval(n, v) { names[n] = 1; val[n] = strval(v); if (v ~ /^\{/) frc[n] = isforce(v) }
   function setfrc(n, v) { names[n] = 1; frc[n] = isforce(v) }
   BEGIN { mode = "top" }
+  NR == 1 { sub(/^\357\273\277/, "") }   # a UTF-8 byte-order mark, which Cargo accepts, is not part of the first line
+  { sub(/\r$/, "") }
+  cont { scan($0); cont = (instr != "" || depth > 0); next }
+  !/^[ \t]*(\[|#|$)/ { begin($0) }
   /^[[:space:]]*\[/ {
     h = $0; sub(/^[[:space:]]*\[/, "", h); sub(/\].*$/, "", h); gsub(/[[:space:]]/, "", h)
     if (h == "env") mode = "env"
@@ -99,8 +152,19 @@ parse() {
 # this check does not follow) or "line N" for an [env] line the parser above cannot read (a quoted key, [env."NAME"],
 # a multi-line or triple-quoted value, a stray line). Line numbers only, never a value.
 unreadable() {
-  awk '
+  LC_ALL=C awk "$scanfn"'
   function strip(v) { gsub(/"[^"]*"/, "\"\"", v); gsub(/\047[^\047]*\047/, "\047\047", v); return v }
+  function keyescape(l,   i, c, q) {      # 1 when the key part of a line (up to the first = outside quotes) holds a backslash
+    q = ""
+    for (i = 1; i <= length(l); i++) {
+      c = substr(l, i, 1)
+      if (c == "\\") return 1
+      if (q != "") { if (c == q) q = "" }
+      else if (c == "\"" || c == "\047") q = c
+      else if (c == "=") return 0
+    }
+    return 0
+  }
   function okval(v, w,   t) {            # a complete value: "s", \047s\047, { ... } closed on this line, or a bare true/false
     if (v ~ /^"""/ || v ~ /^\047\047\047/) return 0
     if (v ~ /^"/)       return (v ~ /^"[^"]*"[ \t]*(#.*)?$/)
@@ -110,9 +174,16 @@ unreadable() {
     return 0
   }
   BEGIN { mode = "top" }
+  NR == 1 { sub(/^\357\273\277/, "") }   # a UTF-8 byte-order mark, which Cargo accepts, is not part of the first line
+  { sub(/\r$/, "") }
+  cont { scan($0); cont = (instr != "" || depth > 0); next }
+  !/^[ \t]*(\[|#|$)/ { begin($0) }
   /^[ \t]*(#|$)/ { next }
   /^[ \t]*\[/ {
     h = $0; sub(/^[ \t]*\[/, "", h); sub(/\].*$/, "", h); gsub(/[ \t]/, "", h)
+    if (h ~ /\\/) { print "escape " NR; mode = "other"; next }   # "\u0069nclude": TOML decodes escapes in a quoted name; not decoded here, so refused
+    hq = h; gsub(/["\047]/, "", hq)       # Cargo reads a quoted header ([["include"]]) as the unquoted one
+    if (hq ~ /^\[?include$/) { print "include"; mode = "other"; next }
     if (h == "env") mode = "env"
     else if (h ~ /^env\.[A-Za-z_][A-Za-z0-9_]*$/) mode = "sub"
     else { mode = "other"; if (h ~ /^["\047]?env["\047]?([.]|$)/) print "line " NR }
@@ -121,6 +192,7 @@ unreadable() {
   {
     line = $0
     if (mode == "other") next
+    if (mode == "top" && keyescape(line)) { print "escape " NR; next }
     if (line !~ /^[ \t]*[A-Za-z_][A-Za-z0-9_.]*[ \t]*=/) { if (mode != "top") print "line " NR; else if (line ~ /^[ \t]*["\047]?(env|include)/) print "line " NR; next }
     key = line; sub(/^[ \t]*/, "", key); sub(/[ \t]*=.*/, "", key)
     v = line; sub(/^[^=]*=[ \t]*/, "", v)
@@ -148,6 +220,7 @@ while IFS= read -r u; do
   [ -n "$u" ] || continue
   case "$u" in
     include) echo "lan-env: .cargo/config.toml has an include key, which this check does not follow: remove it"; refuse=1 ;;
+    escape*) echo "lan-env: .cargo/config.toml: line ${u#escape } has a backslash in a quoted key or table name, which this check does not decode (it could spell include or env): write the name without quotes"; refuse=1 ;;
     *) echo "lan-env: .cargo/config.toml: cannot read $u under [env] (use NAME = \"value\", an inline table on one line, NAME.value / NAME.force, or [env.NAME])"; refuse=1 ;;
   esac
 done < <(unreadable "$cfg")
@@ -176,6 +249,8 @@ done
 # The other config layers Cargo reads: refused when one defines a LAN name (names only).
 layered=
 layerbad=
+layerinc=
+layerunread=
 chome=${LAN_ENV_CARGO_HOME:-${CARGO_HOME:-$HOME/.cargo}}
 files=()
 d=$(dirname "$proot")
@@ -184,8 +259,14 @@ files+=("$chome/config.toml" "$chome/config")
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue
   [ "$(readlink -f "$f")" = "$(readlink -f "$cfg")" ] && continue
+  if [ ! -r "$f" ]; then layerunread=1; refuse=1; continue; fi   # it exists and cannot be read: a name could hide in it
   while IFS= read -r u; do
-    [ -n "$u" ] && { layerbad="$layerbad line ${u#line }"; refuse=1; }
+    case "$u" in
+      "") ;;
+      include) layerinc=1; refuse=1 ;;
+      escape*) layerbad="$layerbad line ${u#escape }"; refuse=1 ;;
+      *) layerbad="$layerbad line ${u#line }"; refuse=1 ;;
+    esac
   done < <(unreadable "$f")
   for n in $(parse "$f" | cut -f1); do
     for v in $vars; do [ "$n" = "$v" ] && case " $layered " in *" $v "*) ;; *) layered="$layered $v" ;; esac; done
@@ -194,6 +275,8 @@ done
 [ -z "$missing" ] && [ -z "$layered" ] && [ -z "$refuse" ] && exit 0
 [ -n "$missing" ] && echo "lan-env: unset:$missing"
 [ -n "$layered" ] && echo "lan-env: defined in a parent or home cargo config:$layered"
+[ -n "$layerinc" ] && echo "lan-env: a parent or home cargo config has an include, which this check does not follow: remove it"
+[ -n "$layerunread" ] && echo "lan-env: a parent or home cargo config exists but cannot be read: fix its permissions or remove it"
 [ -n "$layerbad" ] && echo "lan-env: a parent or home cargo config has an [env] line this check cannot read:$layerbad"
 echo "lan-env: an unset name falls back to a documentation address that routes nowhere (an empty or example value counts as unset). Set them in .cargo/config.toml [env]" \
      "(see .cargo/config.example.toml); LAN_ADDR_EXAMPLES_OK=1 only for CI and example builds. Cargo merges every parent and home config: define the names only in this tree's .cargo/config.toml." >&2
