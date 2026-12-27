@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Host tests for tools/image-cred-audit.py (#114). The values below are made up."""
+import contextlib
 import importlib.util
+import io
 import os
 import tempfile
 import unittest
@@ -125,6 +127,137 @@ class T(unittest.TestCase):
     def test_the_image_is_read_as_bytes_so_non_utf8_filler_is_fine(self):
         code, text = self.run_audit(bytes(range(256)) * 4 + HOME.encode(), self.DENY)
         self.assertEqual(code, 0, text)
+
+
+    # ---- round 2 (review of #149): span rule, no echo of arguments, deny-file format, allowed minimum ----
+
+    def raw(self, argv):
+        """main() with its own output and anything it writes to stdout/stderr captured separately."""
+        lines = []
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            code = ica.main(argv, out=lines.append)
+        return code, "\n".join(lines), buf.getvalue()
+
+    def files(self, image, deny):
+        ip = os.path.join(self.d.name, "image.bin")
+        dp = os.path.join(self.d.name, "deny.txt")
+        open(ip, "wb").write(image)
+        open(dp, "wb").write(deny if isinstance(deny, bytes) else deny.encode())
+        return ip, dp
+
+    # F1: only an occurrence wholly inside an allowed occurrence is not another network
+    def test_a_deny_value_that_contains_the_allowed_one_is_a_leak(self):
+        # the joined name is a prefix of another network's name (a 2.4 and a 5 GHz pair)
+        code, text = self.run_audit(self.img(HOME, HOME + "-5g"), HOME + "-5g\n")
+        self.assertEqual(code, 1, text)
+        self.assertIn("line 1", text)
+
+    def test_a_deny_password_that_contains_the_allowed_password_is_a_leak(self):
+        code, text = self.run_audit(self.img(HOME, "pw-main", "pw-main-other-net"), "pw-main-other-net\n", allow=(HOME, "pw-main"))
+        self.assertEqual(code, 1, text)
+
+    def test_a_deny_value_straddling_the_edge_of_an_allowed_one_is_a_leak(self):
+        code, text = self.run_audit(self.img("abcdwxyz-other"), "wxyz-other\n", allow=("abcdwxyz",))
+        self.assertEqual(code, 1, text)
+
+    def test_a_deny_value_that_starts_before_an_allowed_one_is_a_leak(self):
+        code, text = self.run_audit(self.img("other-abcdwxyz"), "other-abcd\n", allow=("abcdwxyz",))
+        self.assertEqual(code, 1, text)
+
+    def test_the_same_deny_value_inside_the_allowed_one_and_standing_alone_is_one_leak(self):
+        code, text = self.run_audit(self.img("netpass-12345", "12345-x"), "12345\n", allow=("netpass-12345",))
+        self.assertEqual(code, 1, text)
+        self.assertIn("1 occurrence", text)
+
+    # F2: a mistake in the arguments never prints an argument
+    def test_a_stray_bare_argument_is_not_echoed(self):
+        ip, dp = self.files(self.img(HOME), self.DENY)
+        code, text, other = self.raw([ip, "--deny-file", dp, "--allow", HOME, "straypass-9999"])
+        self.assertEqual(code, 2, text)
+        self.assertNotIn("straypass-9999", text + other)
+
+    def test_the_equals_form_is_refused_without_echoing_the_value(self):
+        ip, dp = self.files(self.img(HOME), self.DENY)
+        code, text, other = self.raw([ip, "--deny-file", dp, "--allow=straypass-9999"])
+        self.assertEqual(code, 2, text)
+        self.assertNotIn("straypass-9999", text + other)
+
+    def test_an_unknown_option_name_is_not_echoed(self):
+        ip, dp = self.files(self.img(HOME), self.DENY)
+        code, text, other = self.raw([ip, "--deny-file", dp, "--allow", HOME, "--secretflag-abc"])
+        self.assertEqual(code, 2, text)
+        self.assertNotIn("secretflag-abc", text + other)
+        self.assertIn("position", text)
+
+    # F3: a deny file is read exactly, so a blank that would make an entry never match is refused
+    def test_an_entry_with_a_trailing_blank_is_refused_not_silently_dead(self):
+        for body in (OTHER + " \n", OTHER + "\t\n", " " + OTHER + "\n"):
+            code, text = self.run_audit(self.img(HOME, OTHER), body)
+            self.assertEqual(code, 2, repr(body))
+            self.assertIn("line 1", text)
+            self.assertNotIn(OTHER, text)
+
+    def test_a_quoted_entry_keeps_its_blanks(self):
+        code, text = self.run_audit(self.img(HOME, "other pass "), '"other pass "\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn("line 1", text)
+
+    def test_a_quoted_entry_that_itself_starts_and_ends_with_a_quote(self):
+        code, text = self.run_audit(self.img(HOME, '"quoted-pw"'), '""quoted-pw""\n')
+        self.assertEqual(code, 1, text)
+
+    def test_an_entry_starting_with_a_hash_is_a_value_not_a_comment(self):
+        code, text = self.run_audit(self.img(HOME, "#hashpass-1"), "#hashpass-1\n")
+        self.assertEqual(code, 1, text)
+        code, text = self.run_audit(self.img(HOME), "#hashpass-1\n")
+        self.assertEqual(code, 0, text)
+
+    def test_a_hash_and_space_or_a_lone_hash_is_a_comment(self):
+        code, text = self.run_audit(self.img(HOME, OTHER), "# a note\n#\n" + OTHER + "\n")
+        self.assertEqual(code, 1, text)
+        self.assertIn("line 3", text)
+
+    def test_a_lone_cr_is_a_line_ending(self):
+        code, text = self.run_audit(self.img(HOME, OTHER), b"first-entry-x\r" + OTHER.encode() + b"\r")
+        self.assertEqual(code, 1, text)
+        self.assertIn("line 2", text)
+
+    def test_an_empty_quoted_entry_is_too_short(self):
+        code, text = self.run_audit(self.img(HOME), '""\n' + OTHER + "\n")
+        self.assertEqual(code, 2, text)
+        self.assertIn("line 1", text)
+
+    # F4: an allowed value is held to the same minimum, or it makes the positive control vacuous
+    def test_an_empty_or_short_allowed_value_is_refused(self):
+        for bad in ("", "abc"):
+            code, text = self.run_audit(self.img(HOME), self.DENY, allow=(HOME, bad))
+            self.assertEqual(code, 2, repr(bad))
+            self.assertIn("--allow value 2", text)
+            self.assertNotIn("abc", text)
+
+    # low: bad bytes and exception text
+    def test_a_non_utf8_allowed_argument_is_exit_2_with_no_traceback(self):
+        ip, dp = self.files(self.img(HOME), self.DENY)
+        code, text, other = self.raw([ip, "--deny-file", dp, "--allow", HOME, "abc" + chr(0xDCFF) + "def"])
+        self.assertEqual(code, 2, text)
+        self.assertIn("--allow value 2", text)
+        self.assertEqual(other, "")
+
+    def test_an_exception_prints_its_class_name_only(self):
+        ip, _ = self.files(self.img(HOME), self.DENY)
+        code, text = self.run_audit(self.img(HOME), self.DENY)  # warm the temp dir
+        missing = os.path.join(self.d.name, "SECRETNAME-deny.txt")
+        code, text, other = self.raw([ip, "--deny-file", missing, "--allow", HOME])
+        self.assertEqual(code, 2, text)
+        self.assertIn("FileNotFoundError", text)
+        self.assertNotIn("SECRETNAME", text + other)
+
+    def test_a_directory_as_the_deny_file_is_exit_2_by_class_name(self):
+        ip, _ = self.files(self.img(HOME), self.DENY)
+        code, text, other = self.raw([ip, "--deny-file", self.d.name, "--allow", HOME])
+        self.assertEqual(code, 2, text)
+        self.assertIn("IsADirectoryError", text)
 
 
 if __name__ == "__main__":
