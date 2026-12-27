@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Host tests for tools/watch_soak.py's pure parts (#65 item 5): no device, no pyserial.
+
+A soak window shorter than the failure's latency reports "0% crash = stable" on firmware that crashes every
+boot. These rows pin the default, the latency table the default comes from, the line classifier and the
+verdict, so the false negative cannot come back by a quiet edit.
+Run: python3 -I tools/test_watch_soak.py
+"""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import watch_soak as ws  # noqa: E402
+
+
+class Window(unittest.TestCase):
+    def test_default_window_clears_the_slowest_known_failure(self):
+        self.assertGreater(ws.DEFAULT_WATCH_S, max(ws.KNOWN_LATENCY_S.values()))
+
+    def test_latency_table_keeps_the_measured_signatures(self):
+        self.assertEqual(ws.KNOWN_LATENCY_S["wifi ppRxFragmentProc"], 2.2)
+        self.assertEqual(ws.KNOWN_LATENCY_S["esp-rtos 0x2 task fault"], 15.0)
+        self.assertEqual(ws.KNOWN_LATENCY_S["esp-rtos 0x2 idle variant"], 40.0)
+
+    def test_a_short_window_is_flagged_with_the_latency_it_misses(self):
+        w = ws.window_warning(12.0)
+        self.assertIsNotNone(w)
+        self.assertIn("40", w)
+        self.assertIn("12", w)
+
+    def test_the_default_window_raises_no_warning(self):
+        self.assertIsNone(ws.window_warning(ws.DEFAULT_WATCH_S))
+        self.assertIsNone(ws.window_warning(40.0 + 0.001))
+
+
+class Classify(unittest.TestCase):
+    def test_signatures(self):
+        self.assertEqual(ws.classify_line("E ppRxFragmentProc blah"), "wifi-panic")
+        self.assertEqual(ws.classify_line("Load access fault"), "wifi-panic")
+        self.assertEqual(ws.classify_line("thread 'main' panicked at"), "panic")
+        self.assertEqual(ws.classify_line("Checksum failed"), "brick")
+        self.assertEqual(ws.classify_line("No bootable app"), "brick")
+        self.assertEqual(ws.classify_line("waiting for download"), "download-mode")
+
+    def test_an_ordinary_line_is_not_an_event(self):
+        self.assertIsNone(ws.classify_line("[WIFI] connected"))
+
+
+class Verdict(unittest.TestCase):
+    def test_all_alive_in_a_long_window_is_a_clean_pass(self):
+        code, lines = ws.verdict(["alive"] * 4, 4, ws.DEFAULT_WATCH_S, "/dev/x")
+        self.assertEqual(code, 0)
+        self.assertIn("CRASH RATE: 0/4 = 0%", "\n".join(lines))
+
+    def test_zero_crashes_in_a_short_window_is_not_a_pass(self):
+        code, lines = ws.verdict(["alive"] * 4, 4, 12.0, "/dev/x")
+        self.assertEqual(code, 2)
+        self.assertIn("INCONCLUSIVE", "\n".join(lines))
+
+    def test_a_crash_in_a_short_window_still_counts_as_a_crash(self):
+        code, lines = ws.verdict(["panic", "alive"], 2, 12.0, "/dev/x")
+        self.assertEqual(code, 0)
+        self.assertIn("CRASH RATE: 1/2 = 50%", "\n".join(lines))
+
+    def test_every_crash_outcome_counts_toward_the_rate(self):
+        code, lines = ws.verdict(["wifi-panic", "panic", "brick", "download-mode", "alive"], 5, ws.DEFAULT_WATCH_S, "/dev/x")
+        self.assertEqual(code, 0)
+        self.assertIn("CRASH RATE: 4/5 = 80%", "\n".join(lines))
+
+    def test_unobserved_trials_are_never_a_pass(self):
+        code, _ = ws.verdict(["noport"] * 3, 3, ws.DEFAULT_WATCH_S, "/dev/x")
+        self.assertEqual(code, 2)
+        code, lines = ws.verdict(["alive", "alive", "noport"], 3, ws.DEFAULT_WATCH_S, "/dev/x")
+        self.assertEqual(code, 2)
+        self.assertIn("NOT OBSERVED", "\n".join(lines))
+
+
+class Edge(unittest.TestCase):
+    def test_a_window_of_exactly_the_slowest_latency_still_warns_and_names_it(self):
+        w = ws.window_warning(40.0)
+        self.assertIsNotNone(w)
+        self.assertIn("esp-rtos 0x2 idle variant", w)
+
+
+class Clock:
+    """A fake clock: every read advances one second, so a window of W seconds is W loop checks."""
+
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        self.t += 1.0
+        return self.t
+
+
+def fake_serial(script, fail_open=False):
+    """A stand-in for the serial module: each trial reads `script` (a list of byte lines), then silence."""
+    reads = {"n": 0}
+
+    class Port:
+        def __init__(self, port, baud, timeout=0):
+            if fail_open:
+                raise OSError("no such port")
+            self.lines = list(script)
+
+        def readline(self):
+            reads["n"] += 1
+            return self.lines.pop(0) if self.lines else b""
+
+        def close(self):
+            pass
+
+    class Mod:
+        Serial = Port
+
+    return Mod, reads
+
+
+def run_main(argv, script, fail_open=False):
+    out = []
+    mod, reads = fake_serial(script, fail_open)
+    code = ws.main(argv, serial_mod=mod, now=Clock(), reset=lambda port: None, out=out.append)
+    return code, "\n".join(out), reads["n"]
+
+
+class Wiring(unittest.TestCase):
+    def test_the_default_window_is_what_main_actually_waits(self):
+        code, text, reads = run_main(["/dev/x", "1"], [])
+        # the clock reads once for t0 and once per loop check, so a 50 s window is 49 reads of silence
+        self.assertEqual(reads, 49)
+        self.assertEqual(code, 0)
+        self.assertNotIn("WARNING", text)
+
+    def test_a_short_window_warns_once_at_the_start(self):
+        code, text, _ = run_main(["/dev/x", "1", "12"], [])
+        self.assertEqual(text.count("WARNING: a 12 s window"), 1)
+        self.assertTrue(text.startswith("WARNING"))
+        self.assertEqual(code, 2)
+        self.assertIn("INCONCLUSIVE", text)
+
+    def test_main_classifies_the_serial_lines_it_reads(self):
+        code, text, _ = run_main(["/dev/x", "1"], [b"boot\n", b"thread 'main' panicked at x\n"])
+        self.assertIn("trial 1/1: panic @", text)
+        self.assertIn("CRASH RATE: 1/1 = 100%", text)
+        self.assertEqual(code, 0)
+
+    def test_an_unopened_port_is_not_a_pass(self):
+        code, text, _ = run_main(["/dev/x", "2"], [], fail_open=True)
+        self.assertEqual(code, 2)
+        self.assertIn("INCONCLUSIVE", text)
+        self.assertNotIn("alive", text)
+
+    def test_a_second_boot_banner_inside_the_window_is_a_reboot(self):
+        script = [b"ESP-ROM:esp32c6-20220919\n", b"[WIFI] up\n", b"ESP-ROM:esp32c6-20220919\n"]
+        code, text, _ = run_main(["/dev/x", "1"], script)
+        self.assertIn("trial 1/1: reboot @", text)
+        self.assertIn("CRASH RATE: 1/1 = 100%", text)
+
+    def test_one_boot_banner_is_just_the_boot(self):
+        code, text, _ = run_main(["/dev/x", "1"], [b"ESP-ROM:esp32c6-20220919\n", b"[WIFI] up\n"])
+        self.assertIn("trial 1/1: alive", text)
+        self.assertIn("CRASH RATE: 0/1 = 0%", text)
+
+
+class Generic(unittest.TestCase):
+    def test_access_faults_and_exceptions_are_crashes_whatever_their_type(self):
+        for line in ("Instruction access fault mepc=0x2", "Store/AMO access fault", "Exception 'Instruction access fault' mepc=0x2"):
+            self.assertEqual(ws.classify_line(line), "panic", line)
+        self.assertEqual(ws.classify_line("Exception 'Illegal instruction' mepc=0x1"), "panic", "any exception line")
+        self.assertEqual(ws.classify_line("Exception 'Load access fault'"), "wifi-panic", "the specific one keeps its class")
+
+    def test_the_specific_signatures_keep_their_classes(self):
+        self.assertEqual(ws.classify_line("E ppRxFragmentProc"), "wifi-panic")
+        self.assertEqual(ws.classify_line("Checksum failed"), "brick")
+
+    def test_boot_banners_are_counted_per_line(self):
+        self.assertEqual(ws.count_banners("ESP-ROM:esp32c6-20220919"), 1)
+        self.assertEqual(ws.count_banners("[WIFI] up"), 0)
+
+    def test_a_reboot_counts_toward_the_crash_rate(self):
+        code, lines = ws.verdict(["reboot", "alive"], 2, ws.DEFAULT_WATCH_S, "/dev/x")
+        self.assertIn("CRASH RATE: 1/2 = 50%", "\n".join(lines))
+
+
+if __name__ == "__main__":
+    unittest.main()
