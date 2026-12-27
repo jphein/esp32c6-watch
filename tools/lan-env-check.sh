@@ -28,6 +28,8 @@
 #   - an `include` in ANY layer (this tree's config, a parent's, CARGO_HOME's), in any spelling Cargo follows: a key
 #     (`include = "x"`, an array, an array of inline tables), a table `[include]` or `[[include]]`, quoted or not
 #     (`[["include"]]`, `[['include']]`); the included file is not followed, so a name could hide in it;
+#   - a backslash in a quoted key or table name (`"\u0069nclude" = ...`, `[["incl\u0075de"]]`, `["\u0065nv"]`): TOML decodes
+#     the escape, so the name could spell include or env; it is refused undecoded, never interpreted;
 #   - an [env] line the parser does not read (a quoted key, [env."NAME"], a multi-line or triple-quoted value, a
 #     stray line), in this tree's config or in a layer;
 #   - a layer file that exists and cannot be read (a name could hide in it).
@@ -108,6 +110,17 @@ parse() {
 unreadable() {
   LC_ALL=C awk '
   function strip(v) { gsub(/"[^"]*"/, "\"\"", v); gsub(/\047[^\047]*\047/, "\047\047", v); return v }
+  function keyescape(l,   i, c, q) {      # 1 when the key part of a line (up to the first = outside quotes) holds a backslash
+    q = ""
+    for (i = 1; i <= length(l); i++) {
+      c = substr(l, i, 1)
+      if (c == "\\") return 1
+      if (q != "") { if (c == q) q = "" }
+      else if (c == "\"" || c == "\047") q = c
+      else if (c == "=") return 0
+    }
+    return 0
+  }
   function okval(v, w,   t) {            # a complete value: "s", \047s\047, { ... } closed on this line, or a bare true/false
     if (v ~ /^"""/ || v ~ /^\047\047\047/) return 0
     if (v ~ /^"/)       return (v ~ /^"[^"]*"[ \t]*(#.*)?$/)
@@ -122,6 +135,7 @@ unreadable() {
   /^[ \t]*(#|$)/ { next }
   /^[ \t]*\[/ {
     h = $0; sub(/^[ \t]*\[/, "", h); sub(/\].*$/, "", h); gsub(/[ \t]/, "", h)
+    if (h ~ /\\/) { print "escape " NR; mode = "other"; next }   # "\u0069nclude": TOML decodes escapes in a quoted name; not decoded here, so refused
     hq = h; gsub(/["\047]/, "", hq)       # Cargo reads a quoted header ([["include"]]) as the unquoted one
     if (hq ~ /^\[?include$/) { print "include"; mode = "other"; next }
     if (h == "env") mode = "env"
@@ -132,6 +146,7 @@ unreadable() {
   {
     line = $0
     if (mode == "other") next
+    if (mode == "top" && keyescape(line)) { print "escape " NR; next }
     if (line !~ /^[ \t]*[A-Za-z_][A-Za-z0-9_.]*[ \t]*=/) { if (mode != "top") print "line " NR; else if (line ~ /^[ \t]*["\047]?(env|include)/) print "line " NR; next }
     key = line; sub(/^[ \t]*/, "", key); sub(/[ \t]*=.*/, "", key)
     v = line; sub(/^[^=]*=[ \t]*/, "", v)
@@ -159,6 +174,7 @@ while IFS= read -r u; do
   [ -n "$u" ] || continue
   case "$u" in
     include) echo "lan-env: .cargo/config.toml has an include key, which this check does not follow: remove it"; refuse=1 ;;
+    escape*) echo "lan-env: .cargo/config.toml: line ${u#escape } has a backslash in a quoted key or table name, which this check does not decode (it could spell include or env): write the name without quotes"; refuse=1 ;;
     *) echo "lan-env: .cargo/config.toml: cannot read $u under [env] (use NAME = \"value\", an inline table on one line, NAME.value / NAME.force, or [env.NAME])"; refuse=1 ;;
   esac
 done < <(unreadable "$cfg")
@@ -202,6 +218,7 @@ for f in "${files[@]}"; do
     case "$u" in
       "") ;;
       include) layerinc=1; refuse=1 ;;
+      escape*) layerbad="$layerbad line ${u#escape }"; refuse=1 ;;
       *) layerbad="$layerbad line ${u#line }"; refuse=1 ;;
     esac
   done < <(unreadable "$f")

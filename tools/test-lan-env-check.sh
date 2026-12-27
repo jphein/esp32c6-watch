@@ -304,6 +304,30 @@ rm -rf "$work/home"
 mkroot $SIX; sed -i '/^OTA_URL=/d' "$work/r/.cargo/config.toml"; printf 'OTA_URL.value = "192.0.2.5"\nOTA_URL.force = true\n' >>"$work/r/.cargo/config.toml"
 sed -i 's/$/\r/' "$work/r/.cargo/config.toml"; run OTA_URL=real-value
 { [ $RC -eq 1 ] && grep -q "unset: OTA_URL" <<<"$OUT"; } && ok "a CRLF config with an example value and force = true beats a real process value: unset" || bad "CRLF force row: unset (rc=$RC: $OUT)"
+# ---- #155 r3: a backslash (a \u escape) in a quoted key or table name is refused, undecoded
+for esc in '[["\u0069nclude"]]' '[["incl\u0075de"]]' '["\u0065nv"]'; do
+  mkroot $SIX; printf '%s\npath = "extra.toml"\n' "$esc" >>"$work/r/.cargo/config.toml"; run
+  { [ $RC -eq 1 ] && grep -q "backslash" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "the escaped header $esc in the repo config: refused" || bad "escaped header $esc, repo: refused (rc=$RC: $OUT)"
+done
+for key in '"\u0069nclude"' '"incl\u0075de"'; do
+  mkroot $SIX; { printf '%s = [{ path = "extra.toml" }]\n' "$key"; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run
+  { [ $RC -eq 1 ] && grep -q "backslash" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "the escaped top-level key $key in the repo config: refused" || bad "escaped key $key, repo: refused (rc=$RC: $OUT)"
+done
+mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml $'"\\u0069nclude" = ["extra.toml"]\n[env]\nESP_LOG = "x"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -qi "parent or home" <<<"$OUT" && grep -q "line 1" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "an escaped include key in the home layer: refused, by line number" || bad "escaped key, home layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/home"
+mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml $'[["incl\\u0075de"]]\npath = "extra.toml"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -qi "parent or home" <<<"$OUT" && grep -q "line 1" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "an escaped include header in the home layer: refused, by line number" || bad "escaped header, home layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/home"
+# negative controls: a backslash in a VALUE, or in a comment, is not a key
+mkroot $SIX; sed -i 's/^ESP_LOG=.*/ESP_LOG="C:\\temp\\x"/' "$work/r/.cargo/config.toml"; printf 'note = "a\\b"\n[build]\nx = "q\\u0069"\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a backslash inside a value is not a key: green" || bad "backslash in a value: green (rc=$RC: $OUT)"
+mkroot $SIX; printf '[build] # C:\\dir\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a backslash in a header comment is not in the name: green" || bad "backslash in a header comment: green (rc=$RC: $OUT)"
+# the byte-order mark under a UTF-8 locale (the check runs its awks under LC_ALL=C; mawk is byte-based, so this row cannot tell
+# that setting apart on mawk: it pins the behaviour for an awk that is not)
+mkroot $SIX; { printf '%s%s\n' "$BOM" 'include = "extra.toml"'; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run LC_ALL=C.UTF-8
+{ [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT"; } && ok "a byte-order mark before an include key under a UTF-8 locale: refused" || bad "BOM under a UTF-8 locale: refused (rc=$RC: $OUT)"
 rm -rf "$work/.cargo"
 mkroot $SIX; run LAN_ADDR_EXAMPLES_OK=1
 [ $RC -eq 0 ] && ok "the examples switch still short-circuits" || bad "switch (rc=$RC)"
