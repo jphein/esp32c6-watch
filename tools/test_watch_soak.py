@@ -76,5 +76,112 @@ class Verdict(unittest.TestCase):
         self.assertIn("NOT OBSERVED", "\n".join(lines))
 
 
+class Edge(unittest.TestCase):
+    def test_a_window_of_exactly_the_slowest_latency_still_warns_and_names_it(self):
+        w = ws.window_warning(40.0)
+        self.assertIsNotNone(w)
+        self.assertIn("esp-rtos 0x2 idle variant", w)
+
+
+class Clock:
+    """A fake clock: every read advances one second, so a window of W seconds is W loop checks."""
+
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        self.t += 1.0
+        return self.t
+
+
+def fake_serial(script, fail_open=False):
+    """A stand-in for the serial module: each trial reads `script` (a list of byte lines), then silence."""
+    reads = {"n": 0}
+
+    class Port:
+        def __init__(self, port, baud, timeout=0):
+            if fail_open:
+                raise OSError("no such port")
+            self.lines = list(script)
+
+        def readline(self):
+            reads["n"] += 1
+            return self.lines.pop(0) if self.lines else b""
+
+        def close(self):
+            pass
+
+    class Mod:
+        Serial = Port
+
+    return Mod, reads
+
+
+def run_main(argv, script, fail_open=False):
+    out = []
+    mod, reads = fake_serial(script, fail_open)
+    code = ws.main(argv, serial_mod=mod, now=Clock(), reset=lambda port: None, out=out.append)
+    return code, "\n".join(out), reads["n"]
+
+
+class Wiring(unittest.TestCase):
+    def test_the_default_window_is_what_main_actually_waits(self):
+        code, text, reads = run_main(["/dev/x", "1"], [])
+        # the clock reads once for t0 and once per loop check, so a 50 s window is 49 reads of silence
+        self.assertEqual(reads, 49)
+        self.assertEqual(code, 0)
+        self.assertNotIn("WARNING", text)
+
+    def test_a_short_window_warns_once_at_the_start(self):
+        code, text, _ = run_main(["/dev/x", "1", "12"], [])
+        self.assertEqual(text.count("WARNING: a 12 s window"), 1)
+        self.assertTrue(text.startswith("WARNING"))
+        self.assertEqual(code, 2)
+        self.assertIn("INCONCLUSIVE", text)
+
+    def test_main_classifies_the_serial_lines_it_reads(self):
+        code, text, _ = run_main(["/dev/x", "1"], [b"boot\n", b"thread 'main' panicked at x\n"])
+        self.assertIn("trial 1/1: panic @", text)
+        self.assertIn("CRASH RATE: 1/1 = 100%", text)
+        self.assertEqual(code, 0)
+
+    def test_an_unopened_port_is_not_a_pass(self):
+        code, text, _ = run_main(["/dev/x", "2"], [], fail_open=True)
+        self.assertEqual(code, 2)
+        self.assertIn("INCONCLUSIVE", text)
+        self.assertNotIn("alive", text)
+
+    def test_a_second_boot_banner_inside_the_window_is_a_reboot(self):
+        script = [b"ESP-ROM:esp32c6-20220919\n", b"[WIFI] up\n", b"ESP-ROM:esp32c6-20220919\n"]
+        code, text, _ = run_main(["/dev/x", "1"], script)
+        self.assertIn("trial 1/1: reboot @", text)
+        self.assertIn("CRASH RATE: 1/1 = 100%", text)
+
+    def test_one_boot_banner_is_just_the_boot(self):
+        code, text, _ = run_main(["/dev/x", "1"], [b"ESP-ROM:esp32c6-20220919\n", b"[WIFI] up\n"])
+        self.assertIn("trial 1/1: alive", text)
+        self.assertIn("CRASH RATE: 0/1 = 0%", text)
+
+
+class Generic(unittest.TestCase):
+    def test_access_faults_and_exceptions_are_crashes_whatever_their_type(self):
+        for line in ("Instruction access fault mepc=0x2", "Store/AMO access fault", "Exception 'Instruction access fault' mepc=0x2"):
+            self.assertEqual(ws.classify_line(line), "panic", line)
+        self.assertEqual(ws.classify_line("Exception 'Illegal instruction' mepc=0x1"), "panic", "any exception line")
+        self.assertEqual(ws.classify_line("Exception 'Load access fault'"), "wifi-panic", "the specific one keeps its class")
+
+    def test_the_specific_signatures_keep_their_classes(self):
+        self.assertEqual(ws.classify_line("E ppRxFragmentProc"), "wifi-panic")
+        self.assertEqual(ws.classify_line("Checksum failed"), "brick")
+
+    def test_boot_banners_are_counted_per_line(self):
+        self.assertEqual(ws.count_banners("ESP-ROM:esp32c6-20220919"), 1)
+        self.assertEqual(ws.count_banners("[WIFI] up"), 0)
+
+    def test_a_reboot_counts_toward_the_crash_rate(self):
+        code, lines = ws.verdict(["reboot", "alive"], 2, ws.DEFAULT_WATCH_S, "/dev/x")
+        self.assertIn("CRASH RATE: 1/2 = 50%", "\n".join(lines))
+
+
 if __name__ == "__main__":
     unittest.main()

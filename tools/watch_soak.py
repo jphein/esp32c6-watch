@@ -40,11 +40,24 @@ def window_warning(watch_s):
             f"it can miss: {missed}")
 
 
+BANNER = "ESP-ROM:esp32c6"
+
+
+def count_banners(s):
+    """How many boot banners one serial line holds (the first in a trial is the reset's own boot)."""
+    return s.count(BANNER)
+
+
 def classify_line(s):
-    """The outcome one serial line announces, or None for an ordinary line."""
+    """The outcome one serial line announces, or None for an ordinary line.
+
+    The two fault signatures the fleet has met by name keep their classes; any other `access fault` or
+    `Exception '...'` line is a crash too (the 0x2 task fault prints `Exception 'Instruction access fault'`,
+    the release crash `Store/AMO access fault`), so a signature this table has never seen still counts.
+    """
     if "ppRxFragmentProc" in s or "Load access fault" in s:
         return "wifi-panic"
-    if "panicked" in s:
+    if "panicked" in s or "access fault" in s or "Exception '" in s:
         return "panic"
     if "Checksum failed" in s or "No bootable" in s:
         return "brick"
@@ -59,7 +72,7 @@ def verdict(outcomes, trials, watch_s, port):
     lines = ["=== summary ==="]
     for k, v in c.most_common():
         lines.append(f"  {k}: {v}/{trials}")
-    crashes = c.get("wifi-panic", 0) + c.get("panic", 0) + c.get("brick", 0) + c.get("download-mode", 0)
+    crashes = c.get("wifi-panic", 0) + c.get("panic", 0) + c.get("brick", 0) + c.get("download-mode", 0) + c.get("reboot", 0)
     # A trial that never opened the port OBSERVED NOTHING. Counting it as a
     # non-crash reported "0% = stable" for a watch that was physically unplugged
     # (seen 2026-07-26: 3/3 noport -> "0% stable"). Absence of evidence is not
@@ -79,56 +92,69 @@ def verdict(outcomes, trials, watch_s, port):
         return 2, lines
     warn = window_warning(watch_s)
     if crashes == 0 and warn:
-        lines.append(warn)
         lines.append("INCONCLUSIVE: no crash seen in a window shorter than a known failure's latency; "
                      "that is not a stability result (#65).")
         return 2, lines
     return 0, lines
 
 
-def main(argv):
-    try:
-        import serial
-    except Exception:
-        print("pyserial required")
-        return 2
+def _espflash_reset(port):
+    subprocess.run([ESPFLASH, "reset", "--port", port], capture_output=True, timeout=30)
+
+
+def main(argv, serial_mod=None, now=time.time, reset=_espflash_reset, out=print):
+    """The serial loop. The last four arguments are seams for tools/test_watch_soak.py: a stand-in serial
+    module, a clock, the reset call and the output sink; a real run passes none of them."""
+    serial = serial_mod
+    if serial is None:
+        try:
+            import serial
+        except Exception:
+            out("pyserial required")
+            return 2
     port = argv[0] if len(argv) > 0 else "/dev/ttyACM3"
     trials = int(argv[1]) if len(argv) > 1 else 5
     watch_s = float(argv[2]) if len(argv) > 2 else DEFAULT_WATCH_S
     warn = window_warning(watch_s)
     if warn:
-        print(warn)
+        out(warn)
     outcomes = []
     for i in range(trials):
         try:
             p = serial.Serial(port, 115200, timeout=0.2)
         except Exception as e:
-            print(f"trial {i}: port open failed ({e})")
+            out(f"trial {i}: port open failed ({e})")
             outcomes.append("noport")
             continue
-        subprocess.run([ESPFLASH, "reset", "--port", port], capture_output=True, timeout=30)
-        t0 = time.time()
+        reset(port)
+        t0 = now()
         buf = b""
         outcome = "alive"
         t_event = None
-        while time.time() - t0 < watch_s:
+        banners = 0
+        while now() - t0 < watch_s:
             ln = p.readline()
             if not ln:
                 continue
             buf += ln
-            hit = classify_line(ln.decode(errors="replace"))
+            text = ln.decode(errors="replace")
+            hit = classify_line(text)
+            if not hit:
+                banners += count_banners(text)
+                if banners >= 2:  # the first is the reset's own boot; a second is the watch rebooting
+                    hit = "reboot"
             if hit:
                 outcome = hit
-                t_event = time.time() - t0
+                t_event = now() - t0
                 break
         p.close()
         # count boot banners = reboots within the window
-        reboots = buf.count(b"ESP-ROM:esp32c6")
+        reboots = buf.count(BANNER.encode())
         tag = f"{outcome}" + (f" @{t_event:.1f}s" if t_event else "") + f" (boots={reboots})"
-        print(f"trial {i+1}/{trials}: {tag}")
+        out(f"trial {i+1}/{trials}: {tag}")
         outcomes.append(outcome)
     code, lines = verdict(outcomes, trials, watch_s, port)
-    print("\n".join(lines))
+    out("\n".join(lines))
     return code
 
 
