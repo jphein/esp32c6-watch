@@ -30,7 +30,7 @@
 #   tools/preflight.sh --skip-tests          # link combos only
 #   tools/preflight.sh --tests-only          # host crates only (fast)
 #   tools/preflight.sh --only tts            # ONE combo ("default" for no features)
-#   tools/preflight.sh --builder fambuild    # build on familiar, measure locally
+#   tools/preflight.sh --builder remotebuild    # build on the build host, measure locally
 #
 # `--only` exists for CI: each combo is a full fat-LTO link (firmware.yml allows
 # 30 min for ONE), so running four sequentially would blow any sane timeout.
@@ -52,7 +52,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 # for the HOST, which fails as 9 misleading esp-sync link errors AND silently
 # adds ~21 host-only dependencies to Cargo.lock (a worktree agent nearly
 # committed that poisoned lockfile as part of a "fix", 2026-08-25). Fail
-# loudly here instead of letting either happen. fambuild is exempt only from
+# loudly here instead of letting either happen. remotebuild is exempt only from
 # the target half — the [env] credentials still come from this file — so the
 # guard applies to both builders.
 if [[ ! -f .cargo/config.toml ]]; then
@@ -91,6 +91,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# The build host is a name the public tree must not hold: it comes from BUILD_HOST or tools/hosts.local.env.
+. tools/hosts-env.sh
+if [[ "$BUILDER" == "remotebuild" && -z "${BUILD_HOST:-}" ]]; then
+  echo "preflight: --builder remotebuild needs BUILD_HOST (environment or tools/hosts.local.env; see tools/hosts.example.env)" >&2
+  exit 2
+fi
+
 FAILURES=()
 note()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 pass()  { printf '  \033[32mPASS\033[0m  %s\n' "$*"; }
@@ -128,7 +135,7 @@ STACK_FLOOR=$FLOORS
 
 # ROM region comes from the GENERATED memory.x (build.rs widens it per #67), so
 # this tracks whatever the build actually linked against rather than a constant
-# that goes stale. In fambuild mode the generated memory.x lives on the build
+# that goes stale. In remotebuild mode the generated memory.x lives on the build
 # host, so read it there. Falls back to reporting-only if it cannot be found.
 #
 # Emits "base length" (decimal) for the ROM region — BOTH parsed, because the
@@ -142,10 +149,10 @@ ROM_REGION_CACHE=""
 rom_region() {
   if [[ -z "$ROM_REGION_CACHE" ]]; then
     local line=""
-    if [[ "$BUILDER" == "fambuild" ]]; then
-      line=$(ssh familiar "grep -h -oE 'ROM : ORIGIN =[^,]+, LENGTH = [^,]+' \
-            \$HOME/fambuild/$(basename "$REPO")/target/$TRIPLE/release/build/esp-hal-*/out/memory.x \
-            \$HOME/fambuild/$(basename "$REPO")/target/$TRIPLE/release/build/esp-hal/*/out/memory.x \
+    if [[ "$BUILDER" == "remotebuild" ]]; then
+      line=$(ssh "${BUILD_HOST:?set BUILD_HOST (tools/hosts.example.env)}" "grep -h -oE 'ROM : ORIGIN =[^,]+, LENGTH = [^,]+' \
+            \$HOME/remotebuild/$(basename "$REPO")/target/$TRIPLE/release/build/esp-hal-*/out/memory.x \
+            \$HOME/remotebuild/$(basename "$REPO")/target/$TRIPLE/release/build/esp-hal/*/out/memory.x \
             2>/dev/null | head -1" 2>/dev/null)
     else
       local mx
@@ -273,6 +280,29 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
     fail "LAN address in a tracked file (tools/lan-addr-audit.sh)"
     head -8 <<<"$audit" | sed 's/^/        /'
   fi
+  # No host, device or network-layout name in a tracked file. The list of names is local and gitignored
+  # (.lan-names.local), so CI has none: there the audit only runs its positive control.
+  note "host and device names (tools/lan-name-audit.sh)"
+  if audit=$(tools/lan-name-audit.sh 2>&1); then
+    pass "$(tail -n 1 <<<"$audit")"
+  else
+    fail "a listed name in a tracked file (tools/lan-name-audit.sh)"
+    head -8 <<<"$audit" | sed 's/^/        /'
+  fi
+  note "name audit rows (tools/test-lan-name-audit.sh)"
+  if audit=$(tools/test-lan-name-audit.sh 2>&1); then
+    pass "lan-name-audit: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "lan-name-audit rows"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
+  note "host variable rows (tools/test-hosts-env.sh)"
+  if audit=$(tools/test-hosts-env.sh 2>&1); then
+    pass "hosts-env: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "hosts-env rows"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
   note "LAN env check rows (tools/test-lan-env-check.sh)"
   if audit=$(tools/test-lan-env-check.sh 2>&1); then
     pass "lan-env-check: $(grep -c '^ok' <<<"$audit") rows"
@@ -370,17 +400,17 @@ for feat in "${COMBOS[@]}"; do
   args=(build --release --bin "$BIN")
   [[ -n "$feat" ]] && args+=(--features "$feat")
 
-  if [[ "$BUILDER" == "fambuild" ]]; then
-    out=$(fambuild "${args[@]}" 2>&1)
+  if [[ "$BUILDER" == "remotebuild" ]]; then
+    out=$(remotebuild "${args[@]}" 2>&1)
     rc=$?
-    # fambuild builds on familiar; bring the ELF back so the budgets are
+    # remotebuild builds on the build host; bring the ELF back so the budgets are
     # measured from the artifact that was actually linked.
     # `~` not `$HOME`: OpenSSH 9+ scp speaks SFTP, which expands a tilde but
     # NOT shell variables — with $HOME the copy silently fails and every budget
     # measures 0, which reads as "below the floor" rather than "no artifact".
-    remote="~/fambuild/$(basename "$REPO")/target/$TRIPLE/release/$BIN"
+    remote="~/remotebuild/$(basename "$REPO")/target/$TRIPLE/release/$BIN"
     elf=$(mktemp)
-    if ! scp -q "familiar:$remote" "$elf"; then
+    if ! scp -q "${BUILD_HOST:?set BUILD_HOST (tools/hosts.example.env)}:$remote" "$elf"; then
       fail "$label: could not fetch the remote ELF ($remote)"
       continue
     fi
@@ -439,7 +469,7 @@ for feat in "${COMBOS[@]}"; do
   # `build.rs::stamp_build_sigil`. Only the HASH is compared, not the name — the
   # name is a pure function of the hash, so a hash match is sufficient and avoids
   # duplicating the word tables here.
-  # ONE implementation, shared with build.rs and fambuild — see tools/build_hash.sh.
+  # ONE implementation, shared with build.rs and remotebuild — see tools/build_hash.sh.
   # A recomputation that drifted from the baked-in one would fail this check
   # spuriously, which is worse than not checking.
   # FAIL CLOSED. The first version of this read
@@ -461,16 +491,16 @@ for feat in "${COMBOS[@]}"; do
   # under `pipefail` that FAILS ON SUCCESS: grep -q exits at the first match and
   # closes the pipe, strings dies of SIGPIPE (141), and the pipeline reports
   # failure precisely because the marker was found early. Verified by bash -x on
-  # the first real fambuild-mode run — where stamp_got had ALREADY extracted the
+  # the first real remotebuild-mode run — where stamp_got had ALREADY extracted the
   # full stamp two lines above the "no stamp" verdict. grep -a reads the ELF
   # itself: no pipe, no SIGPIPE, no lie. (And a confession the trace forced: this
-  # gate shipped bash -n'd but never EXECUTED in fambuild mode — the acceptance
+  # gate shipped bash -n'd but never EXECUTED in remotebuild mode — the acceptance
   # run was its first, which is the exact unexecuted-gate sin it polices.)
   stamp_got=$(grep -a -o 'WSIGIL:[^|]*|[^|]*|v[0-9][0-9.]*' "$elf" 2>/dev/null | head -1)
   stamp_got_hash=$(printf '%s' "$stamp_got" | cut -d'|' -f2)
   if [[ ! -f "$REPO/tools/build_hash.sh" ]]; then
     fail "$label: tools/build_hash.sh is missing, so the build-stamp gate cannot \
-run. It is the single implementation shared by build.rs, this script and fambuild \
+run. It is the single implementation shared by build.rs, this script and remotebuild \
 — if it is absent here it is absent from the build too, and every image is \
 stamped 'no-git'."
   elif ! stamp_want_hash=$(bash "$REPO/tools/build_hash.sh" 2>&1); then
@@ -488,7 +518,7 @@ the build stamp cannot be verified."
   elif [[ "$stamp_want_hash" != "$stamp_got_hash" ]]; then
     fail "$label: build sigil is STALE — the image says '$stamp_got_hash' but the \
 tree is '$stamp_want_hash'. If the image says 'unknown' and came from a REMOTE \
-build, the cause is a missing WATCH_BUILD_HASH (fambuild excludes /.git, so \
+build, the cause is a missing WATCH_BUILD_HASH (remotebuild excludes /.git, so \
 build.rs cannot see git on the build host) — NOT a missing rerun-if-changed. \
 Otherwise build.rs did not re-run for an input it does not declare; find it and \
 add it to the list in stamp_build_sigil()."

@@ -1352,7 +1352,7 @@ async fn attempt_connect(
     }
 }
 
-/// Format a BSSID for logs (`a4:2b:b0:b7:93:2e`).
+/// Format a BSSID for logs (`00:00:5E:00:53:01`).
 fn fmt_bssid(b: &[u8; 6]) -> heapless::String<17> {
     use core::fmt::Write as _;
     let mut s = heapless::String::new();
@@ -1510,7 +1510,7 @@ async fn run_scan(controller: &mut WifiController<'static>, st: &mut St) {
     post_scan_rows(&rows, st.scan_seq, true);
     // #56: esp-radio 0.18's default active dwell is 10-20ms/channel — shorter
     // than a ~100ms beacon interval, so a single sweep routinely MISSES a
-    // present AP (mythic-throne dropped "roam" from most single-pass snapshots
+    // present AP (a fleet watch dropped "roam" from most single-pass snapshots
     // while it was demonstrably reachable). scan_type is pub(crate) with no
     // builder, so we can't lengthen the dwell directly; instead sweep each
     // channel SCAN_PASSES times and merge (strongest RSSI wins) — effectively

@@ -2679,7 +2679,7 @@ fn build_scene(
     // against what the flash/OTA tooling reported, which seven hex characters at
     // 22 px are not. Deliberately a DIFFERENT realm from the device sigil below:
     // one names a build, the other names a board, and they appear in the same
-    // sentence ("eldritch-lantern is running Glowing Wright").
+    // sentence ("arcane-aegis is running Glowing Wright").
     ui.set_build_text(SharedString::from(env!("BUILD_SIGIL")));
     // Per-device sigil (#34): a device constant (efuse MAC), stamped here like
     // fw-text so it survives suspend/resume scene rebuilds with no stored state.

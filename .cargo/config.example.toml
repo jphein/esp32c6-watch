@@ -23,6 +23,8 @@ target = "riscv32imac-unknown-none-elf"
 #   STT_BRIDGE_IP="192.0.2.11"                   # voice STT/TTS bridge, dotted quad
 #   STORY_DAEMON_HOST="story-daemon.example"     # story daemon name (resolved at runtime)
 #   STORY_DAEMON_IP="192.0.2.12"                 # its literal fallback, dotted quad
+# Optional, not an address: FLEET_NODES="12=arcane-aegis,15=blazing-beacon" maps a peer's mesh node id to its sigil so
+# the watch-to-watch ping greets it by name (unset: no peer is known by id). See crates/sigil-id.
 # Unset, each falls back to an RFC 5737 documentation address that routes nowhere
 # (a build without them fails closed). Real addresses stay in .cargo/config.toml.
 # tools/preflight.sh refuses to run while any of the six is unset, empty or still an example value (an address in

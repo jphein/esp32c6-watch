@@ -322,7 +322,7 @@ class Echo(unittest.TestCase):
         self.assertIn("(boots=2)", text)
 
     def test_the_real_summoned_line_is_not_a_crash_in_main(self):
-        code, text, _ = run_main(["/dev/x", "1"], [b"[SCRY] 04a1b2c3 -> gatekeeper (summoned)\n"])
+        code, text, _ = run_main(["/dev/x", "1"], [b"[SCRY] 04a1b2c3 -> routerhost (summoned)\n"])
         self.assertIn("trial 1/1: alive", text)
 
     def test_main_does_not_score_an_echoed_crash_phrase(self):

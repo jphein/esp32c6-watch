@@ -24,7 +24,7 @@ root="$(cd "$here/../.." && pwd)"
 # staging tree and one dies with "cannot remove …: Directory not empty" — observed
 # live 2026-07-29 in a session running several agents in parallel. Default to a
 # unique dir; `LUNAMETER_STAGE` still pins it for anyone who wants build reuse.
-# Scratch lives in /var/tmp (disk-backed), NOT /tmp — katana's /tmp is a
+# Scratch lives in /var/tmp (disk-backed), NOT /tmp — the workstation's /tmp is a
 # 16GB tmpfs (RAM+swap) and build trees starved the machine once (JP
 # directive, 2026-08-25). It CANNOT live in the project's own tmp/ either:
 # the staging must stay outside the repo or the repo's .cargo/config.toml

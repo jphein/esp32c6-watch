@@ -5,7 +5,7 @@
 //! every `Storage::write`; this crate holds the decision logic so it is
 //! host-unit-testable (the firmware itself can't build on the host).
 //!
-//! Why it exists (#55, the eldritch-lantern brick): the OTA path derived the
+//! Why it exists (#55, a fleet watch brick): the OTA path derived the
 //! "currently running slot" from otadata instead of from the MMU. Stale
 //! otadata (left over from a pre-#50 layout) claimed `ota_1` while the
 //! bootloader had actually fallen back to `ota_0`, so "the other slot" —

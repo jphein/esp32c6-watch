@@ -211,7 +211,7 @@ fn main() {
     // placeholder-content trap that had just been found on the About rows, walked
     // straight into one section higher up. Placeholder content is not a
     // measurement; the gap between "--" and a real value is unbounded.
-    ui.set_sigil_text("eldritch-lantern".into());
+    ui.set_sigil_text("arcane-aegis".into());
     ui.set_fw_text("v0.12.1 \u{b7} d7cdcee".into());
     ui.set_build_text("Smoldering Ironheart".into());
     ui.set_heap_text("73620 B free".into());

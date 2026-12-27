@@ -8,7 +8,7 @@
 #
 #   tools/watchctl_selftest.sh <sigil> [elf] [--with-console]
 #
-#   <sigil>          eldritch-lantern | mythic-throne
+#   <sigil>          the watch's sigil, as `watchctl list` prints it (tools/fleet.example.json shows the shape)
 #   [elf]            optional firmware ELF: exercises `deploy` (writes the
 #                    BOOTING slot — flash wear + a reboot; use a known-good
 #                    build, ideally --features debug-console)

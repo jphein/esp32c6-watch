@@ -8,7 +8,7 @@ Push a new firmware image to the watch over WiFi instead of USB-flashing.
 tools/ota_push.sh
 ```
 
-Does everything: stamps a build id, builds on `familiar`, converts to an app
+Does everything: stamps a build id, builds on the build host, converts to an app
 image, uploads to the OTA server, and publishes a **retained** MQTT announce.
 The watch picks the announce up on its **next MQTT window** — the boot burst
 (so: reboot the watch, or wait for its next boot) or any open Climate/Energy
@@ -43,7 +43,7 @@ reboots into the new build).
   ```
 
   Plain HTTP only — no TLS, no DNS. The host must be a dotted-quad IPv4. The
-  server is **ubox0 on VLAN-11** (`192.0.2.11:8000`), the same subnet as the
+  server is **the proxy host on the roam network** (`192.0.2.11:8000`), the same subnet as the
   watch's `roam` WiFi, serving `/home/jp/watch-ota/`.
 - On the watch: **Settings → UPDATE FIRMWARE**. It gates on WiFi being ready
   (associated + DHCP), downloads the image into the *inactive* A/B slot, stages
@@ -58,10 +58,10 @@ reboots into the new build).
 
 ## Deploy steps (JP runs these)
 
-1. **Build the ELF** on the fambuild host:
+1. **Build the ELF** on the remotebuild host:
 
    ```bash
-   fambuild build --release --bin esp32c6-watch
+   remotebuild build --release --bin esp32c6-watch
    ```
 
    ELF lands at `target/riscv32imac-unknown-none-elf/release/esp32c6-watch`.
@@ -75,13 +75,13 @@ reboots into the new build).
      watch.bin
    ```
 
-3. **Publish to the OTA server** (ubox0, VLAN-11):
+3. **Publish to the OTA server** (the proxy host, the roam network):
 
    ```bash
-   scp watch.bin ubox0:/home/jp/watch-ota/watch.bin
+   scp watch.bin the proxy host:/home/jp/watch-ota/watch.bin
    ```
 
-   (The HTTP server on ubox0 serves `/home/jp/watch-ota/` on port 8000 as
+   (The HTTP server on the proxy host serves `/home/jp/watch-ota/` on port 8000 as
    `http://192.0.2.11:8000/watch.bin`.)
 
 4. **On the watch**: open **Settings**, make sure WiFi shows **CONNECTED**
@@ -134,11 +134,10 @@ subscribes to its own topic alongside the fleet one:
 
 ```
 tools/ota_push.sh                          # fleet: watch/ota/announce (all watches)
-tools/ota_push.sh --target mythic-throne   # one watch: watch/mythic-throne/ota
+tools/ota_push.sh --target <sigil>   # one watch: watch/<sigil>/ota
 ```
 
-Current fleet: `eldritch-lantern` (98:A3:16:A7:2F:E4) and `mythic-throne`
-(98:A3:16:A5:A7:F8). A watch's sigil is on its System page and in the
+The fleet's sigils and MACs live in the gitignored `tools/fleet.local.json`. A watch's sigil is on its System page and in the
 `[SIGIL]` boot log line.
 
 ## Partition layout v2 (#50, 2026-07-25)

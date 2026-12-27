@@ -155,7 +155,7 @@ fn stranded_leaf_reaches_gateway_through_one_relay() {
     assert_eq!(hop, MAX_HOP);
 
     // Leaf wraps its telemetry RELAY fragment in a UP2 envelope at that hop.
-    let origin = 176u8; // arcane-beacon
+    let origin = 176u8; // the C5 board
     let env_msgid = 4242u16;
     let mut inner = [0u8; 96];
     let ilen = encode_relay(origin, 7, 0, 1, b"telemetry from the drawer", &mut inner);

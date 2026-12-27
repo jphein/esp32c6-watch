@@ -16,7 +16,7 @@
 //! — same posture as the mesh path and the fleet flavor's both paths.
 //! Plain HTTP only (no TLS, no DNS — the host must be a dotted-quad IPv4).
 //!
-//! Live deploy server: `http://192.0.2.11:8000/watch.bin` (ubox0, VLAN-11, same
+//! Live deploy server: `http://192.0.2.11:8000/watch.bin` (the proxy host, the roam network, same
 //! subnet as the watch's "roam" WiFi). Set via `OTA_URL` in `.cargo/config.toml`
 //! (gitignored). Full deploy flow: `docs/ota-deploy.md`.
 //!

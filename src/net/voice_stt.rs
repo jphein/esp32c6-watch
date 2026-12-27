@@ -1,7 +1,7 @@
 //! Voice-to-text upload: stream mic PCM to the LAN STT bridge, get a transcript.
 //!
 //! Companion to [`crate::net::ota_http`] but in the UPLOAD direction. Opens a
-//! plain-HTTP `TcpSocket` to the STT bridge (`watch_bridge.py` on familiar),
+//! plain-HTTP `TcpSocket` to the STT bridge (`watch_bridge.py` on the build host),
 //! `POST /stt` with `Transfer-Encoding: chunked`, streams the raw **mono
 //! 16 kHz 16-bit-LE PCM** body as it is captured (push-to-talk), then reads the
 //! `200 {"text":"..."}` reply and returns the transcript.
