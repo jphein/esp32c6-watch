@@ -1465,6 +1465,21 @@ impl ShellUi {
     pub fn set_voice_state(&self, state: i32) {
         let Some(ui) = self.ui.as_ref() else { return; };
         ui.set_voice_state(state);
+        // The face follows the voice phase (#10): its default face for that phase.
+        let phase = emote::VoicePhase::from_state(state).unwrap_or(emote::VoicePhase::Idle);
+        self.set_voice_face(phase.emotion());
+    }
+
+    /// The expression face's drawing numbers (crates/emote `Emotion::params`).
+    pub fn set_voice_face(&self, e: emote::Emotion) {
+        let Some(ui) = self.ui.as_ref() else { return; };
+        let f = e.params();
+        ui.set_voice_face_eyes(f.eyes.id());
+        ui.set_voice_face_mouth(i32::from(f.mouth));
+        ui.set_voice_face_open(i32::from(f.open));
+        ui.set_voice_face_brow(i32::from(f.brow));
+        ui.set_voice_face_blush(f.blush);
+        ui.set_voice_face_tear(f.tear);
     }
 
     /// Input level 0..1 (drives the listening pulse). Unused today: the loop is

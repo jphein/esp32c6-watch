@@ -273,6 +273,12 @@ export component WatchShell inherits Window {
     in property <float> voice-level: 0.0;
     in property <string> voice-transcript;
     in property <string> voice-error;
+    in property <int> voice-face-eyes: 0;    // the expression face (#10): declared so slint_shell.rs builds on both roots; the CYD page does not draw it yet
+    in property <int> voice-face-mouth: 0;
+    in property <int> voice-face-open: 0;
+    in property <int> voice-face-brow: 0;
+    in property <bool> voice-face-blush: false;
+    in property <bool> voice-face-tear: false;
 
     in-out property <bool> story-open: false;
     in-out property <int> story-page: 0;
