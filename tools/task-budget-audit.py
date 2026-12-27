@@ -12,7 +12,7 @@ What it counts: every `#[embassy_executor::task]` or `#[embassy_executor::task(p
 that is not inside a `//` comment (a pool of N counts N), whatever `#[cfg(..)]` gates it. That is an UPPER
 bound on any one build, deliberately: no build here has every feature, and the budget is set to the sum.
 Fail closed (exit 2, with each line): a line that names the task attribute in a form the counter cannot read
-(an import of `task`, an alias, a leading `::`, a spaced path, `cfg_attr`, a cfg and the attribute on one line,
+(an import of `task`, an alias (also inside a multi-line `use embassy_executor::{..}` block), a leading `::`, a spaced path, `cfg_attr`, a cfg and the attribute on one line,
 arguments split across lines) or a `pool_size` that is not a literal. A task declared that way would be
 counted as 0 and pass quietly; use the plain one-line form instead, or teach this file the new one.
 
@@ -69,6 +69,25 @@ def code_part(line):
     return line.split("//", 1)[0]
 
 
+# `use embassy_executor::{ ... };` over several lines: an alias on an inner line names no `embassy_executor`
+USE_BLOCK = re.compile(r"\buse\s+embassy_executor\s*::\s*\{(?P<body>[^}]*)\}\s*;")
+TASK_ALIAS = re.compile(r"\btask\s+as\s+\w+")
+
+
+def aliased_in_blocks(text):
+    """[(line number, line)] for each `task as <ident>` inside a `use embassy_executor::{...};` block."""
+    code = "\n".join(code_part(l) for l in text.splitlines())
+    raw = text.splitlines()
+    out = []
+    for m in USE_BLOCK.finditer(code):
+        start = code.count("\n", 0, m.start("body"))
+        for off, inner in enumerate(m.group("body").split("\n")):
+            if TASK_ALIAS.search(inner):
+                no = start + off + 1
+                out.append((no, raw[no - 1].strip()))
+    return out
+
+
 def unparsed_in(text):
     """[(line number, line)] for each line that declares or names a task in a form this scan cannot count.
 
@@ -85,7 +104,9 @@ def unparsed_in(text):
                 out.append((no, raw.strip()))
         elif NAMES_TASK.search(line):
             out.append((no, raw.strip()))
-    return out
+    seen = {no for no, _ in out}
+    out += [(no, t) for no, t in aliased_in_blocks(text) if no not in seen]
+    return sorted(out)
 
 
 def scan(root):
@@ -125,6 +146,15 @@ UNPARSED_ROWS = [
     ("a // comment that names the attribute", "// the #[embassy_executor::task] is below\nfn x() {}\n", 0),
     ("a /// doc line that names it", "/// uses embassy_executor::task\nfn x() {}\n", 0),
     ("an unrelated embassy_executor import", "use embassy_executor::Spawner;\n", 0),
+    # an alias inside a multi-line import block: the line holding `task as x` names no `embassy_executor`
+    ("task aliased inside a multi-line import block", "use embassy_executor::{\n    Spawner,\n    task as t,\n};\n#[t]\nasync fn a() {}\n", 1),
+    ("the alias line is the one reported", "use embassy_executor::{\n    task as t,\n};\n", 1),
+    ("an alias after other names in the block, on one inner line", "use embassy_executor::{\n    Spawner, task as spawn_task,\n};\n", 1),
+    ("a spaced alias", "use embassy_executor::{\n    task  as  t,\n};\n", 1),
+    ("a plain multi-line import without task is not reported", "use embassy_executor::{\n    Spawner,\n    Executor,\n};\n", 0),
+    ("an alias of something else in the block is not reported", "use embassy_executor::{\n    Spawner as S,\n};\n", 0),
+    ("task as in a comment inside the block is not reported", "use embassy_executor::{\n    // task as t was the old name\n    Spawner,\n};\n", 0),
+    ("an alias in a block of another crate is not reported", "use other::{\n    task as t,\n};\n", 0),
 ]
 
 
@@ -140,6 +170,10 @@ def selftest():
         if got != want:
             bad += 1
             print(f"SELFTEST FAIL unparsed: {label}: reported {got}, want {want}")
+    got = unparsed_in("use embassy_executor::{\n    Spawner,\n    task as t,\n};\n")
+    if got != [(3, "task as t,")]:
+        bad += 1
+        print(f"SELFTEST FAIL unparsed: the alias line number and text: got {got}")
     return bad
 
 
