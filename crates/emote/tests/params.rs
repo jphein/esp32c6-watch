@@ -72,3 +72,14 @@ fn p(name: &str) -> FaceParams { Emotion::parse(name).unwrap().params() }
     }
     assert_ne!(VoicePhase::from_state(2).unwrap().emotion().params(), VoicePhase::from_state(3).unwrap().emotion().params());
 }
+
+#[test] fn the_table_reaches_every_range_constant_so_none_is_wider_than_the_faces_need() {
+    // A bound the table never reaches is dead width the component would be written for: pin that the
+    // extremes of mouth, brow and opening are the constants themselves (a grown constant fails here).
+    let mouth = ALL.iter().map(|e| e.params().mouth);
+    assert_eq!(mouth.clone().max(), Some(MOUTH_MAX));
+    assert_eq!(ALL.iter().map(|e| e.params().open).max(), Some(OPEN_MAX));
+    let brow = ALL.iter().map(|e| e.params().brow);
+    assert_eq!(brow.clone().max(), Some(BROW_MAX));
+    assert_eq!(brow.min(), Some(-BROW_MAX));
+}
