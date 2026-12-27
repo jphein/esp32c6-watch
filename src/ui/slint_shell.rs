@@ -1203,6 +1203,13 @@ impl ShellUi {
         ui.set_aod(on);
     }
 
+    /// AOD burn-in guard (#28): shift the AOD scene by `(dx, dy)` px (`aod_shift::shift`).
+    pub fn set_aod_shift(&self, dx: i32, dy: i32) {
+        let Some(ui) = self.ui.as_ref() else { return; };
+        ui.set_aod_shift_x(dx as f32);
+        ui.set_aod_shift_y(dy as f32);
+    }
+
     /// Push the Mesh Familiar snapshot to the clock nook (task 12).
     pub fn set_fam(&self, f: &crate::net::familiar::FamUi) {
         let Some(ui) = self.ui.as_ref() else { return; };

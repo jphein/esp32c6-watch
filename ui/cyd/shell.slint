@@ -348,6 +348,10 @@ export component WatchShell inherits Window {
     in property <bool> hint-down: false;
     in property <bool> hints-lit: false;
     in property <bool> aod: false;
+    // AOD burn-in guard (#28): the whole AOD scene is nudged by this many px, a new step each minute
+    // (crates/aod-shift), set from Rust as lengths so the bindings below only add.
+    in property <length> aod-shift-x: 0px;
+    in property <length> aod-shift-y: 0px;
     in property <string> toast-text: "";
     in-out property <bool> power-menu-open: false;
     in property <bool> vbus-on: false;
@@ -1073,16 +1077,16 @@ export component WatchShell inherits Window {
         width: 100%; height: 100%;
         background: #000000;
         Text {
-            x: (parent.width - self.width) / 2;
-            y: 58px;
+            x: (parent.width - self.width) / 2 + root.aod-shift-x;
+            y: 58px + root.aod-shift-y;
             text: root.time-text;
             color: #6b7690;
             font-size: 84px;
             font-weight: 300;
         }
         Text {
-            x: (parent.width - self.width) / 2;
-            y: 166px;
+            x: (parent.width - self.width) / 2 + root.aod-shift-x;
+            y: 166px + root.aod-shift-y;
             text: root.date-text;
             color: Theme.faint;
             font-size: 18px;
