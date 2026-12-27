@@ -149,7 +149,6 @@ def main(argv, serial_mod=None, now=time.time, reset=_espflash_reset, out=print)
             continue
         reset(port)
         t0 = now()
-        buf = b""
         outcome = "alive"
         t_event = None
         banners = 0
@@ -157,20 +156,18 @@ def main(argv, serial_mod=None, now=time.time, reset=_espflash_reset, out=print)
             ln = p.readline()
             if not ln:
                 continue
-            buf += ln
             text = ln.decode(errors="replace")
+            banners += count_banners(text)
             hit = classify_line(text)
-            if not hit:
-                banners += count_banners(text)
-                if banners >= 2:  # the first is the reset's own boot; a second is the watch rebooting
-                    hit = "reboot"
+            if not hit and banners >= 2:  # the first is the reset's own boot; a second is the watch rebooting
+                hit = "reboot"
             if hit:
                 outcome = hit
                 t_event = now() - t0
                 break
         p.close()
-        # count boot banners = reboots within the window
-        reboots = buf.count(BANNER.encode())
+        # boot banners seen, echoed text excluded (the same count the reboot rule uses)
+        reboots = banners
         tag = f"{outcome}" + (f" @{t_event:.1f}s" if t_event else "") + f" (boots={reboots})"
         out(f"trial {i+1}/{trials}: {tag}")
         outcomes.append(outcome)
