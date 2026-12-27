@@ -359,6 +359,8 @@ mesh-elect = { path = "crates/mesh-elect" }
 mesh-flood = { path = "crates/mesh-flood" }
 ota-proto = { path = "crates/ota-proto" }
 emote = { path = "crates/emote" }
+# #28: the AOD pixel-shift schedule (burn-in guard; pure, host-tested).
+aod-shift = { path = "crates/aod-shift" }
 scry-proto = { path = "crates/scry-proto", optional = true }
 cast-core = { path = "crates/cast-core", optional = true }
 bard-core = { path = "crates/bard-core", optional = true }
