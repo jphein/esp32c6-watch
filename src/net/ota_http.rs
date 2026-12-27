@@ -148,18 +148,18 @@ pub fn handle_announce(payload: &[u8]) {
     }
     let mut parts = text.split('|');
     let (Some("OTA"), Some(build_str)) = (parts.next(), parts.next()) else {
-        println!("[OTA] announce rejected (malformed: {text})");
+        println!("[OTA] announce rejected (malformed: {})", echo_safe::Escaped(text));
         return;
     };
     let Ok(build) = build_str.parse::<u64>() else {
-        println!("[OTA] announce rejected (bad build id: {build_str})");
+        println!("[OTA] announce rejected (bad build id: {})", echo_safe::Escaped(build_str));
         return;
     };
     let url = match parts.next() {
         None | Some("") => None, // no override — use the baked URL
         Some(u) => {
             if !u.starts_with("http://") {
-                println!("[OTA] announce rejected (url not http://): {u}");
+                println!("[OTA] announce rejected (url not http://): {}", echo_safe::Escaped(u));
                 return;
             }
             let mut owned: String<ANNOUNCE_URL_CAP> = String::new();
@@ -323,7 +323,7 @@ async fn run(
     let manifest = {
         let mut murl = alloc::string::String::from(url);
         murl.push_str(".manifest");
-        println!("[OTA] GET {murl} (signed manifest)");
+        println!("[OTA] GET {} (signed manifest)", echo_safe::Escaped(&murl));
         let body = http_get_small(stack, &murl, 512).await?;
         parse_manifest(&body)?
     };
@@ -340,7 +340,7 @@ async fn run(
 
     // --- HTTP GET ------------------------------------------------------------
     let (addr, port, host, path) = parse_url(url)?;
-    println!("[OTA] GET {url}");
+    println!("[OTA] GET {}", echo_safe::Escaped(url));
 
     // No blanket socket inactivity timeout — every await below carries its own
     // explicit STALL_TIMEOUT so the error can NAME the phase that went quiet

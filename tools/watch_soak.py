@@ -44,12 +44,13 @@ BANNER = "ESP-ROM:esp32c6"
 
 
 # Lines the firmware echoes with UNTRUSTED text in them: a rejected notification (src/notify.rs), a rejected
-# OTA announce (src/net/ota_http.rs), a received say (`[SAY] from <peer>: <text>`, src/main.rs) and a refused
+# OTA announce and the announced url (`[OTA] GET <url>`, src/net/ota_http.rs), a received say (`[SAY] from <peer>: <text>`, src/main.rs) and a refused
 # scry tap (`[SCRY] tap refused: <first line>`, src/net/scry_client.rs) print the payload they were given. That text can hold any crash phrase or a
 # boot banner, so such a line is neither a crash nor a boot. Only a line that STARTS with one of these is exempt.
-# Named limit: the firmware prints the payload verbatim, so a payload holding a newline starts a new serial line
-# that no prefix covers; closing that needs the firmware to escape what it echoes (#143).
-ECHO_PREFIXES = ("[NOTIFY] rejected (", "[OTA] announce rejected (", "[SAY] from ", "[SCRY] tap refused: ")
+# The firmware now escapes control characters in these payloads (crates/echo-safe, #143), so one echo is one line. A real
+# banner glued onto the end of a CUT-OFF echo line (a reset mid-print: no newline, then the ROM banner) is exempt with
+# that line and is not counted; the next real banner or crash line still is.
+ECHO_PREFIXES = ("[NOTIFY] rejected (", "[OTA] announce rejected (", "[OTA] GET ", "[SAY] from ", "[SCRY] tap refused: ")
 
 
 # `[SCRY] <uid> -> <host> (summoned)` (src/apps/scry_kiosk.rs): the uid comes first, so it is matched as a whole line.
@@ -149,7 +150,6 @@ def main(argv, serial_mod=None, now=time.time, reset=_espflash_reset, out=print)
             continue
         reset(port)
         t0 = now()
-        buf = b""
         outcome = "alive"
         t_event = None
         banners = 0
@@ -157,20 +157,18 @@ def main(argv, serial_mod=None, now=time.time, reset=_espflash_reset, out=print)
             ln = p.readline()
             if not ln:
                 continue
-            buf += ln
             text = ln.decode(errors="replace")
+            banners += count_banners(text)
             hit = classify_line(text)
-            if not hit:
-                banners += count_banners(text)
-                if banners >= 2:  # the first is the reset's own boot; a second is the watch rebooting
-                    hit = "reboot"
+            if not hit and banners >= 2:  # the first is the reset's own boot; a second is the watch rebooting
+                hit = "reboot"
             if hit:
                 outcome = hit
                 t_event = now() - t0
                 break
         p.close()
-        # count boot banners = reboots within the window
-        reboots = buf.count(BANNER.encode())
+        # boot banners seen, echoed text excluded (the same count the reboot rule uses)
+        reboots = banners
         tag = f"{outcome}" + (f" @{t_event:.1f}s" if t_event else "") + f" (boots={reboots})"
         out(f"trial {i+1}/{trials}: {tag}")
         outcomes.append(outcome)

@@ -233,7 +233,7 @@ impl Kiosk {
         let uid: heapless::String<UID_STR_CAP> = self.uid.clone();
         let host = match scry_client::post_tap(stack, uid.as_str()).await {
             TapOutcome::Bound { host: h, inscribe } => {
-                println!("[SCRY] {} -> {} (summoned)", uid, h.as_str());
+                println!("[SCRY] {} -> {} (summoned)", echo_safe::Escaped(uid.as_str()), echo_safe::Escaped(h.as_str()));
                 if let Some(url) = inscribe {
                     Self::inscribe(stack, scry, uid.as_str(), url.as_str()).await;
                 }

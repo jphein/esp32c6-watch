@@ -142,7 +142,7 @@ pub fn handle_mqtt(payload: &[u8]) {
     }
     let mut parts = text.splitn(3, '|');
     let (Some("NOTIFY"), Some(title)) = (parts.next(), parts.next()) else {
-        println!("[NOTIFY] rejected (malformed: {text})");
+        println!("[NOTIFY] rejected (malformed: {})", echo_safe::Escaped(text));
         return;
     };
     push(Source::Ha, title, parts.next().unwrap_or(""));
