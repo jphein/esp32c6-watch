@@ -158,6 +158,17 @@ baked). OTA images up to ~6.2MB now fit; the ota_push gate is updated.
 - **Serve it one-shot.** Start the static server for the update, then take it down; do not leave an OTA server
   running, and do not leave copies of `watch.bin` on shared or synced disks.
 - **Check the image.** `tools/image-cred-audit.py watch.bin --allow <joined ssid> --allow <joined password>
-  --deny-file <private list>` fails (exit 1) if any other value from your private list is in the image, and
-  refuses to pass (exit 2) if it cannot find the joined network in it, if the list is empty or a file is missing.
-  It names deny-file line numbers, never values. Keep the list outside the repo. Limit: plain UTF-8 strings only.
+  --deny-file <private list>` fails (exit 1) if any value from your private list is in the image outside the joined
+  network's own values, and refuses to pass (exit 2) if it cannot find the joined values in it, if the list is empty,
+  a file is missing, an argument is wrong, or any value is shorter than 4 bytes. It names deny-file line numbers and
+  argument positions, never values, and prints only the class name of an unexpected error.
+  - *What counts:* an occurrence of a listed value that does not lie wholly inside an occurrence of an allowed value.
+    A listed name that merely contains the joined name (a 5 GHz sibling `<joined>-5g`) is a leak; one that sits inside
+    the joined name is not.
+  - *Deny file:* one value per line, kept outside the repo, mode 0600. A comment is `#` alone or a line starting with
+    `# `; `#value` is a value. An entry with a leading or trailing blank is refused (a typo there would never match):
+    put it in double quotes (`"my pass "`), which is also how to list a value that starts with `# `.
+  - *Limits:* plain UTF-8 strings only; a compressed or flash-encrypted image is not searched (a clean result for one
+    proves nothing, and the check refuses it because the joined values are not found). The allowed values are on the
+    command line, so another user of a shared host can read them in the process list; they are the joined network's
+    own values, already in the image.

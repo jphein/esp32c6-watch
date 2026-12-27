@@ -170,6 +170,16 @@ class T(unittest.TestCase):
         self.assertEqual(code, 1, text)
         self.assertIn("1 occurrence", text)
 
+    def test_every_occurrence_of_the_allowed_value_is_a_span(self):
+        # the deny entry sits inside the joined value, and the joined value is in the image twice
+        code, text = self.run_audit(self.img("netpass-12345", "netpass-12345"), "2345\n", allow=("netpass-12345",))
+        self.assertEqual(code, 0, text)
+
+    def test_overlapping_occurrences_are_each_counted(self):
+        code, text = self.run_audit(self.img(HOME, "aaaaa-xx"), "aaaa\n")
+        self.assertEqual(code, 1, text)
+        self.assertIn("2 occurrences", text)
+
     # F2: a mistake in the arguments never prints an argument
     def test_a_stray_bare_argument_is_not_echoed(self):
         ip, dp = self.files(self.img(HOME), self.DENY)
@@ -223,6 +233,11 @@ class T(unittest.TestCase):
         self.assertEqual(code, 1, text)
         self.assertIn("line 2", text)
 
+    def test_the_minimum_applies_to_the_value_inside_the_quotes(self):
+        code, text = self.run_audit(self.img(HOME), '"abc"\n' + OTHER + "\n")
+        self.assertEqual(code, 2, text)
+        self.assertIn("line 1", text)
+
     def test_an_empty_quoted_entry_is_too_short(self):
         code, text = self.run_audit(self.img(HOME), '""\n' + OTHER + "\n")
         self.assertEqual(code, 2, text)
@@ -239,7 +254,7 @@ class T(unittest.TestCase):
     # low: bad bytes and exception text
     def test_a_non_utf8_allowed_argument_is_exit_2_with_no_traceback(self):
         ip, dp = self.files(self.img(HOME), self.DENY)
-        code, text, other = self.raw([ip, "--deny-file", dp, "--allow", HOME, "abc" + chr(0xDCFF) + "def"])
+        code, text, other = self.raw([ip, "--deny-file", dp, "--allow", HOME, "--allow", "abc" + chr(0xDCFF) + "def"])
         self.assertEqual(code, 2, text)
         self.assertIn("--allow value 2", text)
         self.assertEqual(other, "")
