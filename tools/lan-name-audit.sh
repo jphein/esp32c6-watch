@@ -1,3 +1,53 @@
 #!/usr/bin/env bash
-# stub: red commit
-exit 0
+# lan-name-audit.sh: no host, device or network-layout name in a tracked file (Flow 4f5a2bf9, the names half).
+#
+# The public tree must not name the machines or the network it was built on. The list of what to look for is
+# itself private, so it is NOT in this file: it is read from a local, gitignored file (default
+# `.lan-names.local` in the repo root, or the path in LAN_NAMES_FILE). One extended regular expression per line,
+# matched case-insensitively; blank lines and lines starting with `#` are ignored. The line `@mac` turns on the
+# built-in check for a MAC address (six colon-separated hex pairs), which ignores the RFC 7042 documentation
+# range 00:00:5E:00:53:xx.
+# With no list (CI, a fresh clone) the audit has nothing to look for: it runs its positive control and exits 0,
+# saying so. A LAN_NAMES_FILE that is set but unreadable is an error (exit 2), never a silent pass.
+#
+# Prints "NAME file:line" only, never the matched text. Exit 0 clean (or no list), 1 findings, 2 environment.
+# Known misses: a name split by a line break, written with a homoglyph or built by concatenation; binary files;
+# anything the list does not name. History is not scanned (only the current tree).
+# LAN_AUDIT_ROOT=<dir> audits that git tree instead (tests).
+set -u
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
+ROOT=${LAN_AUDIT_ROOT:-$(cd "$HERE/.." && pwd)}
+cd "$ROOT" || exit 2
+list=${LAN_NAMES_FILE:-$ROOT/.lan-names.local}
+if [ -n "${LAN_NAMES_FILE:-}" ] && [ ! -r "$LAN_NAMES_FILE" ]; then
+  echo "lan-names: cannot read LAN_NAMES_FILE" >&2; exit 2
+fi
+EXC=(':!tools/lan-name-audit.sh' ':!tools/test-lan-name-audit.sh')
+
+# positive control: the matcher must see a planted name in a throwaway tree before it may report "clean"
+ctl=$(mktemp -d "${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/lan-names-ctl.XXXXXX" 2>/dev/null) || { echo "lan-names: no scratch dir" >&2; exit 2; }
+trap 'rm -rf "$ctl"' EXIT
+( cd "$ctl" && git init -q && printf 'a zzcontrolname b\n' >f.txt && git add f.txt \
+  && printf 'zzcontrolname\n' >pat && git grep -InEi -f pat -- . | grep -q . ) || { echo "lan-names: positive control failed" >&2; exit 2; }
+
+if [ ! -r "$list" ]; then
+  echo "lan-names: no pattern list ($(basename "$list")): nothing to look for (control passed)"; exit 0
+fi
+pats=$(grep -vE '^[[:space:]]*(#|$|@mac[[:space:]]*$)' "$list")
+mac=0; grep -qE '^[[:space:]]*@mac[[:space:]]*$' "$list" && mac=1
+if [ -z "$pats" ] && [ "$mac" -eq 0 ]; then
+  echo "lan-names: the pattern list is empty: nothing to look for (control passed)"; exit 0
+fi
+out=$(
+  { if [ -n "$pats" ]; then
+      printf '%s\n' "$pats" >"$ctl/pats"
+      git grep -InEi -f "$ctl/pats" -- . "${EXC[@]}" | cut -d: -f1,2
+    fi
+    if [ "$mac" -eq 1 ]; then
+      git grep -InEo -e '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' -- . "${EXC[@]}" \
+        | grep -viE ':00:00:5e:00:53:[0-9a-f]{2}$' | cut -d: -f1,2
+    fi
+  } | sort -u)
+[ -z "$out" ] && { echo "lan-names: no listed name in a tracked file"; exit 0; }
+while IFS= read -r l; do echo "NAME $l"; done <<<"$out"
+exit 1
