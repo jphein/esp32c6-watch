@@ -53,12 +53,18 @@ const _: () =
 /// One line to change if the daemon moves host.
 ///
 /// **`katana`, not `familiar`** — verified empirically rather than from the spec,
-/// which still says `familiar` / `10.0.6.107` (design §9.1). Measured
+/// which still says `familiar` / `192.0.2.107` (design §9.1). Measured
 /// 2026-07-29: `katana.lan:8093/healthz` answers `ok`, `familiar.lan:8093` does
 /// not, and both `litrpg-daemon` and `litrpg-engine` run on katana. `gatekeeper`
 /// holds static MAC reservations with `dns='1'` for both hosts, so the name
 /// resolves LAN-wide with no server-side work.
-const DAEMON_HOST: &str = "katana.lan";
+///
+/// Set `STORY_DAEMON_HOST` in the gitignored `.cargo/config.toml` (unset it is
+/// `story-daemon.example`, which does not resolve, so the literal fallback runs).
+const DAEMON_HOST: &str = match option_env!("STORY_DAEMON_HOST") {
+    Some(h) => h,
+    None => "story-daemon.example",
+};
 
 /// Literal fallback, used when resolution fails.
 ///
@@ -67,10 +73,18 @@ const DAEMON_HOST: &str = "katana.lan";
 /// having a stale address. `gatekeeper` holds a static MAC reservation for
 /// katana, so the literal is stable by configuration.
 ///
-/// Must match [`DAEMON_HOST`]: `katana` is `10.0.6.129`. The design spec's
-/// `10.0.6.107` is `familiar`, which is **not** serving the daemon — verified,
-/// not assumed.
-const FALLBACK_IP: Ipv4Address = Ipv4Address::new(10, 0, 6, 129);
+/// Must match [`DAEMON_HOST`]. The design spec's host (§9.1) is **not** serving
+/// the daemon — verified, not assumed.
+///
+/// Set `STORY_DAEMON_IP` in the gitignored `.cargo/config.toml`; unset it is the
+/// RFC 5737 documentation address 192.0.2.129, which routes nowhere.
+const FALLBACK_IP: Ipv4Address = {
+    const O: [u8; 4] = crate::net::buildcfg::ipv4(match option_env!("STORY_DAEMON_IP") {
+        Some(s) => s,
+        None => "192.0.2.129",
+    });
+    Ipv4Address::new(O[0], O[1], O[2], O[3])
+};
 
 /// The daemon's address: resolve the name, fall back to the literal.
 ///

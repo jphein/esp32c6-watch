@@ -97,6 +97,9 @@ cp .cargo/config.example.toml .cargo/config.toml
 #    then edit .cargo/config.toml and set, under [env]:
 #        WIFI_SSID = "YourNetwork"
 #        WIFI_PASS = "YourPassword"
+#    plus the LAN addresses the watch dials (OTA_URL, SCRY_HOST, STT_BRIDGE_IP,
+#    STORY_DAEMON_HOST/_IP, MQTT_BROKER): see .cargo/config.example.toml. None is
+#    compiled in; unset, each is an unroutable RFC 5737 address.
 
 # 3. Build the release firmware
 cargo build --release

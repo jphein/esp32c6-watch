@@ -3,7 +3,7 @@
 Replaces the interim Node-RED + MQTT climate bridge. On setup it starts its own
 ``aiohttp`` web server on a dedicated plain-HTTP port (default 8124) bound to
 ``0.0.0.0`` inside HA's event loop. Because HA core is host-networked, the socket
-answers on every VM leg — including the VLAN-11 leg (10.0.11.110) that is on the
+answers on every VM leg — including the VLAN-11 leg (192.0.2.110) that is on the
 same L2 as the watch's ``roam`` network. HA's own :8123 is HTTPS-only and the
 watch has no TLS, so this cannot be a ``HomeAssistantView``.
 """

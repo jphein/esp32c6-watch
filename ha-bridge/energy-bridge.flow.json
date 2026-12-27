@@ -10,7 +10,7 @@
     "id": "mqtt_broker_watch_energy",
     "type": "mqtt-broker",
     "name": "watch-mqtt (HA mosquitto) — energy",
-    "broker": "10.0.6.11",
+    "broker": "192.0.2.10",
     "port": "1883",
     "clientid": "nodered-watch-energy-bridge",
     "autoConnect": true,

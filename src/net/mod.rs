@@ -4,6 +4,7 @@
 // mesh arbitration/beat half of the module stays live. Silence dead-code until
 // then rather than churn per-item attributes that task 12 would revert.
 #[allow(dead_code)]
+pub mod buildcfg;
 pub mod familiar;
 // Temporary stand-in for the `crates/climate-model` crate (built in parallel on
 // feat/climate-model). Delete on integration — see the module docs. Silence

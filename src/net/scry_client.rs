@@ -28,7 +28,7 @@ use esp_println::println;
 /// Station API endpoint, "ip:port". ubox0's ADMIN leg — see the module doc.
 pub const HOST: &str = match option_env!("SCRY_HOST") {
     Some(h) => h,
-    None => "10.0.6.11:7787",
+    None => "192.0.2.10:7787",
 };
 /// Station capability token (`?k=`). Empty = unauthenticated build; the
 /// server refuses, which is the honest failure.

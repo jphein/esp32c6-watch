@@ -256,6 +256,23 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
     fail "LAN address in a tracked file (tools/lan-addr-audit.sh)"
     head -8 <<<"$audit" | sed 's/^/        /'
   fi
+  note "LAN audit rows (tools/test-lan-addr-audit.sh)"
+  if audit=$(tools/test-lan-addr-audit.sh 2>&1); then
+    pass "lan-addr-audit: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "lan-addr-audit rows"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
+
+  # A malformed LAN address in the build environment must fail the BUILD (a const
+  # panic in crates/build-addr). Proved on the host with plain rustc, no firmware build.
+  note "build-env address parse (tools/test-buildcfg-const.sh)"
+  if audit=$(tools/test-buildcfg-const.sh 2>&1); then
+    pass "malformed build-env address fails the build: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "build-env address const check"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
 fi
 
 # --- link every feature combination ---------------------------------------

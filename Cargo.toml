@@ -360,6 +360,8 @@ mesh-flood = { path = "crates/mesh-flood" }
 ota-proto = { path = "crates/ota-proto" }
 emote = { path = "crates/emote" }
 echo-safe = { path = "crates/echo-safe" }
+# Flow 4f5a2bf9: compile-time dotted-quad parser for the LAN addresses read from the build env (host-tested).
+build-addr = { path = "crates/build-addr" }
 # #518: the OTA target descriptor codec, verdict and scanner (pure, host-tested).
 target-desc = { path = "crates/target-desc" }
 # #28: the AOD pixel-shift schedule (burn-in guard; pure, host-tested).

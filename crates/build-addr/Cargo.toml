@@ -1,0 +1,8 @@
+[package]
+name = "build-addr"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Compile-time dotted-quad parser for the LAN addresses read from the build environment (Flow 4f5a2bf9): a malformed value is a build error, never a firmware surprise. Pure no_std, host-tested."
+
+[dependencies]

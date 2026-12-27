@@ -16,7 +16,7 @@ session — and updates itself with no taps ("Updating firmware…" toast, then 
 reboots into the new build).
 
 - **Topic**: `watch/ota/announce` on the HA broker (`MQTT_BROKER`,
-  `10.0.11.110:1883`).
+  `192.0.2.110:1883`).
 - **Payload**: `OTA|<build_id>|<url>` — `<build_id>` is unix-seconds, `<url>`
   optional (empty/absent = the baked `OTA_URL`).
 - **Retained** is what makes push work on the single bursty radio: a watch
@@ -39,11 +39,11 @@ reboots into the new build).
   (gitignored). Current value:
 
   ```
-  OTA_URL="http://10.0.11.11:8000/watch.bin"
+  OTA_URL="http://192.0.2.11:8000/watch.bin"
   ```
 
   Plain HTTP only — no TLS, no DNS. The host must be a dotted-quad IPv4. The
-  server is **ubox0 on VLAN-11** (`10.0.11.11:8000`), the same subnet as the
+  server is **ubox0 on VLAN-11** (`192.0.2.11:8000`), the same subnet as the
   watch's `roam` WiFi, serving `/home/jp/watch-ota/`.
 - On the watch: **Settings → UPDATE FIRMWARE**. It gates on WiFi being ready
   (associated + DHCP), downloads the image into the *inactive* A/B slot, stages
@@ -82,7 +82,7 @@ reboots into the new build).
    ```
 
    (The HTTP server on ubox0 serves `/home/jp/watch-ota/` on port 8000 as
-   `http://10.0.11.11:8000/watch.bin`.)
+   `http://192.0.2.11:8000/watch.bin`.)
 
 4. **On the watch**: open **Settings**, make sure WiFi shows **CONNECTED**
    (tap CONNECT if not), then tap **UPDATE FIRMWARE**.

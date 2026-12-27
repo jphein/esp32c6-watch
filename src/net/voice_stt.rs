@@ -21,12 +21,17 @@ use embassy_net::{tcp::TcpSocket, Ipv4Address, Stack};
 use embassy_time::{with_timeout, Duration};
 use heapless::String;
 
-/// STT bridge default address — ubox0's VLAN-11 IP, reachable from the roam
-/// (VLAN 11) network the watch is on; the old 10.0.6.107 sat on VLAN 6, which
-/// roam is firewalled off from. Dotted-quad, no DNS.
+/// STT bridge address, fixed at build time from `STT_BRIDGE_IP` (dotted quad, no
+/// DNS) in the gitignored `.cargo/config.toml`. It must be reachable from the
+/// network the watch is on. Unset, it is the RFC 5737 documentation address
+/// 192.0.2.11, which routes nowhere (see [`crate::net::buildcfg`]).
 /// MC5 can pass a different address to [`stream_utterance_to`] (e.g. from config).
 pub fn default_bridge_ip() -> Ipv4Address {
-    Ipv4Address::new(10, 0, 11, 11)
+    const O: [u8; 4] = crate::net::buildcfg::ipv4(match option_env!("STT_BRIDGE_IP") {
+        Some(s) => s,
+        None => "192.0.2.11",
+    });
+    Ipv4Address::new(O[0], O[1], O[2], O[3])
 }
 /// STT bridge port (matches `watch_bridge.py` default / systemd `BRIDGE_PORT`).
 pub const BRIDGE_PORT: u16 = 8090;

@@ -532,6 +532,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "build-addr"
+version = "0.1.0"
+
+[[package]]
 name = "built"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2217,6 +2221,7 @@ version = "0.12.1"
 dependencies = [
  "aod-shift",
  "bard-core",
+ "build-addr",
  "cast-core",
  "climate-model",
  "critical-section",

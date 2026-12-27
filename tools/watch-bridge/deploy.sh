@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Deploy watch_bridge.py to the LAN bridge host.
 #
-# TARGET: the watch-bridge VM on ubox0 (jp@10.0.6.164, OpenRC) since 2026-10-07. The watch still dials
-# 10.0.11.11:8090 (ubox0's VLAN-11 leg); ubox0 proxies it to the VM (~/Projects/ubox0/vms/watch-bridge/).
+# TARGET: the watch-bridge VM on ubox0 (jp@192.0.2.164, OpenRC) since 2026-10-07. The watch still dials
+# 192.0.2.11:8090 (ubox0's VLAN-11 leg); ubox0 proxies it to the VM (~/Projects/ubox0/vms/watch-bridge/).
 # That address is hardcoded in the firmware as `voice_stt::default_bridge_ip()`
 # and reused by `voice_tts`, so it is not a preference — change one and you must
 # change the other.
@@ -23,7 +23,7 @@
 #   ./deploy.sh --dry-run    # diff what WOULD change; touch nothing
 set -euo pipefail
 
-HOST=jp@10.0.6.164
+HOST=jp@192.0.2.164
 DEST_DIR='$HOME/Projects/speech-to-cli'      # expanded remotely, not here
 SERVICE=watch-bridge
 PORT=8090

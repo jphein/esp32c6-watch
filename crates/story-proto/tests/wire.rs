@@ -278,7 +278,7 @@ fn a_range_request_head_is_well_formed() {
     let s = h.as_str();
     assert!(s.starts_with("GET /media/0001.pcm HTTP/1.1\r\n"), "{s}");
     // A literal dotted quad: no DNS on this device (design §9.1).
-    assert!(s.contains("Host: 10.0.6.107:8093\r\n"), "{s}");
+    assert!(s.contains("Host: 192.0.2.107:8093\r\n"), "{s}");
     assert!(s.contains("Range: bytes=1000000-1000511\r\n"), "{s}");
     assert!(s.contains("Connection: close\r\n"), "{s}");
     assert!(s.ends_with("\r\n\r\n"), "{s}");

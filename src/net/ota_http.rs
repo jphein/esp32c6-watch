@@ -16,7 +16,7 @@
 //! — same posture as the mesh path and the fleet flavor's both paths.
 //! Plain HTTP only (no TLS, no DNS — the host must be a dotted-quad IPv4).
 //!
-//! Live deploy server: `http://10.0.11.11:8000/watch.bin` (ubox0, VLAN-11, same
+//! Live deploy server: `http://192.0.2.11:8000/watch.bin` (ubox0, VLAN-11, same
 //! subnet as the watch's "roam" WiFi). Set via `OTA_URL` in `.cargo/config.toml`
 //! (gitignored). Full deploy flow: `docs/ota-deploy.md`.
 //!
@@ -48,7 +48,7 @@ use sha2::{Digest, Sha256};
 /// Firmware image URL, fixed at build time via the `OTA_URL` env var.
 pub const URL: &str = match option_env!("OTA_URL") {
     Some(url) => url,
-    None => "http://192.168.4.1:8000/watch.bin",
+    None => "http://192.0.2.1:8000/watch.bin",
 };
 
 /// True when an explicit `OTA_URL` was baked into this build.

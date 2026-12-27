@@ -51,11 +51,11 @@ jobs:
           ESP_LOG = "info"
           WIFI_SSID = "ci-preflight"
           WIFI_PASS = "ci-placeholder-not-a-secret"
-          MQTT_BROKER = "10.0.0.1:1883"
+          MQTT_BROKER = "192.0.2.1:1883"
           MQTT_USER = "ci"
           MQTT_PASS = "ci-placeholder-not-a-secret"
-          HA_HTTP = "10.0.0.1:8124"
-          OTA_URL = "http://10.0.0.1:8000/watch.bin"
+          HA_HTTP = "192.0.2.1:8124"
+          OTA_URL = "http://192.0.2.1:8000/watch.bin"
           EOF
       - name: Host crate tests
         run: tools/preflight.sh --tests-only
@@ -121,11 +121,11 @@ jobs:
           ESP_LOG = "info"
           WIFI_SSID = "ci-preflight"
           WIFI_PASS = "ci-placeholder-not-a-secret"
-          MQTT_BROKER = "10.0.0.1:1883"
+          MQTT_BROKER = "192.0.2.1:1883"
           MQTT_USER = "ci"
           MQTT_PASS = "ci-placeholder-not-a-secret"
-          HA_HTTP = "10.0.0.1:8124"
-          OTA_URL = "http://10.0.0.1:8000/watch.bin"
+          HA_HTTP = "192.0.2.1:8124"
+          OTA_URL = "http://192.0.2.1:8000/watch.bin"
           EOF
 
       # nm/readelf read _bss_end / _stack_start and the ROM high-water straight
