@@ -33,6 +33,9 @@
 #   - an [env] line the parser does not read (a quoted key, [env."NAME"], a multi-line or triple-quoted value, a
 #     stray line), in this tree's config or in a layer;
 #   - a layer file that exists and cannot be read (a name could hide in it).
+# MULTI-LINE VALUES: a value that goes on past its own line (an array, an inline table, a """ or ''' string) is tracked, in
+# the refusal scan and in the parser alike, so a continuation line that looks like a table header or a key is part of the
+# value and hides nothing. A multi-line value under [env] is still refused (the parser reads one-line values only).
 # CRLF line endings and a UTF-8 byte-order mark on the first line are read like plain LF files (Cargo accepts both).
 # Parent and home layers are walked from the physical path (pwd -P).
 # Exit 0: all set, or LAN_ADDR_EXAMPLES_OK=1 (CI and example builds, which compile the documentation addresses on
@@ -51,10 +54,49 @@ if [ "${LAN_ADDR_EXAMPLES_OK:-}" = 1 ]; then
   echo "lan-env: LAN_ADDR_EXAMPLES_OK=1, documentation addresses allowed (never for a real build)"
   exit 0
 fi
+# scanfn: the multi-line value tracker, put in front of both awk programs below (one copy).
+scanfn='  # Multi-line values: a line inside an open array, inline table or triple-quoted string is part of the value, never a
+  # table header or a key (#155 r4: a "[build]" line inside a value hid every later line, an include among them).
+  function scan(s,   i, n, c) {          # walk one piece of a value, updating instr (open triple quote) and depth
+    n = length(s); i = 1
+    while (i <= n) {
+      c = substr(s, i, 1)
+      if (instr != "") {
+        if (instr == "\"\"\"" && c == "\\") { i += 2; continue }
+        if (substr(s, i, 3) == instr) { instr = ""; i += 3; continue }
+        i++; continue
+      }
+      if (c == "#") return
+      if (substr(s, i, 3) == "\"\"\"") { instr = "\"\"\""; i += 3; continue }
+      if (substr(s, i, 3) == "\047\047\047") { instr = "\047\047\047"; i += 3; continue }
+      if (c == "\"") { i++; while (i <= n && substr(s, i, 1) != "\"") { if (substr(s, i, 1) == "\\") i++; i++ } i++; continue }
+      if (c == "\047") { i++; while (i <= n && substr(s, i, 1) != "\047") i++; i++; continue }
+      if (c == "[" || c == "{") depth++
+      else if (c == "]" || c == "}") depth--
+      i++
+    }
+  }
+  function valuepart(l,   i, c, q) {     # the text after the first = outside quotes, or "" when there is none
+    q = ""
+    for (i = 1; i <= length(l); i++) {
+      c = substr(l, i, 1)
+      if (q != "") { if (c == "\\" && q == "\"") i++; else if (c == q) q = "" }
+      else if (c == "\"" || c == "\047") q = c
+      else if (c == "#") return ""
+      else if (c == "=") return substr(l, i + 1)
+    }
+    return ""
+  }
+  function begin(l,   v) {               # a key line: does its value go on onto the next line?
+    v = valuepart(l); instr = ""; depth = 0
+    if (v != "") scan(v)
+    cont = (instr != "" || depth > 0)
+  }
+'
 # parse <file>: "NAME<TAB>VALUE<TAB>FORCE" for every [env] entry of one config file (VALUE may be empty; the last
 # assignment of a name wins; FORCE is 1 only for the bare word true outside a string).
 parse() {
-  LC_ALL=C awk '
+  LC_ALL=C awk "$scanfn"'
   function strval(v,   m) {
     if (v ~ /^\{/) {
       if (match(v, /value[ \t]*=[ \t]*"[^"]*"/) || match(v, /value[ \t]*=[ \t]*'"'"'[^'"'"']*'"'"'/)) {
@@ -78,6 +120,8 @@ parse() {
   BEGIN { mode = "top" }
   NR == 1 { sub(/^\357\273\277/, "") }   # a UTF-8 byte-order mark, which Cargo accepts, is not part of the first line
   { sub(/\r$/, "") }
+  cont { scan($0); cont = (instr != "" || depth > 0); next }
+  !/^[ \t]*(\[|#|$)/ { begin($0) }
   /^[[:space:]]*\[/ {
     h = $0; sub(/^[[:space:]]*\[/, "", h); sub(/\].*$/, "", h); gsub(/[[:space:]]/, "", h)
     if (h == "env") mode = "env"
@@ -108,7 +152,7 @@ parse() {
 # this check does not follow) or "line N" for an [env] line the parser above cannot read (a quoted key, [env."NAME"],
 # a multi-line or triple-quoted value, a stray line). Line numbers only, never a value.
 unreadable() {
-  LC_ALL=C awk '
+  LC_ALL=C awk "$scanfn"'
   function strip(v) { gsub(/"[^"]*"/, "\"\"", v); gsub(/\047[^\047]*\047/, "\047\047", v); return v }
   function keyescape(l,   i, c, q) {      # 1 when the key part of a line (up to the first = outside quotes) holds a backslash
     q = ""
@@ -132,6 +176,8 @@ unreadable() {
   BEGIN { mode = "top" }
   NR == 1 { sub(/^\357\273\277/, "") }   # a UTF-8 byte-order mark, which Cargo accepts, is not part of the first line
   { sub(/\r$/, "") }
+  cont { scan($0); cont = (instr != "" || depth > 0); next }
+  !/^[ \t]*(\[|#|$)/ { begin($0) }
   /^[ \t]*(#|$)/ { next }
   /^[ \t]*\[/ {
     h = $0; sub(/^[ \t]*\[/, "", h); sub(/\].*$/, "", h); gsub(/[ \t]/, "", h)

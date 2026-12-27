@@ -1,0 +1,127 @@
+[
+ [
+  "R1 unreadable: continuation lines not skipped",
+  "  cont { scan($0); cont = (instr != \"\" || depth > 0); next }\n  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[ \\t]*(#|$)/ { next }\n",
+  "  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[ \\t]*(#|$)/ { next }\n"
+ ],
+ [
+  "R2 parse: continuation lines not skipped",
+  "  cont { scan($0); cont = (instr != \"\" || depth > 0); next }\n  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[[:space:]]*\\[/ {",
+  "  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[[:space:]]*\\[/ {"
+ ],
+ [
+  "R3 a value never continues",
+  "cont = (instr != \"\" || depth > 0)\n  }\n",
+  "cont = 0\n  }\n"
+ ],
+ [
+  "R4 a \"\"\" string is not tracked",
+  "if (substr(s, i, 3) == \"\\\"\\\"\\\"\") { instr = \"\\\"\\\"\\\"\"; i += 3; continue }\n",
+  ""
+ ],
+ [
+  "R5 a ''' string is not tracked",
+  "if (substr(s, i, 3) == \"\\047\\047\\047\") { instr = \"\\047\\047\\047\"; i += 3; continue }\n",
+  ""
+ ],
+ [
+  "R6 an array is not tracked",
+  "if (c == \"[\" || c == \"{\") depth++",
+  "if (c == \"{\") depth++"
+ ],
+ [
+  "R7 a string closes on any quote",
+  "if (substr(s, i, 3) == instr) { instr = \"\"; i += 3; continue }",
+  "if (substr(s, i, 1) == substr(instr, 1, 1)) { instr = \"\"; i += 1; continue }"
+ ],
+ [
+  "X1 header backslash test removed",
+  "    if (h ~ /\\\\/) {",
+  "    if (0) {"
+ ],
+ [
+  "X2 top-level key backslash test removed",
+  "if (mode == \"top\" && keyescape(line))",
+  "if (0)"
+ ],
+ [
+  "X3 key scanner ignores the backslash",
+  "if (c == \"\\\\\") return 1",
+  "if (0) return 1"
+ ],
+ [
+  "X4 repo message case removed",
+  "    escape*) echo \"lan-env: .cargo/config.toml: line",
+  "    XX*) echo \"lan-env: .cargo/config.toml: line"
+ ],
+ [
+  "X5 layer escape case removed",
+  "      escape*) layerbad=\"$layerbad line ${u#escape }\"; refuse=1 ;;\n",
+  ""
+ ],
+ [
+  "Q quote strip removed",
+  "hq = h; gsub(/[\"\\047]/, \"\", hq)",
+  "hq = h"
+ ],
+ [
+  "B1 BOM strip removed, unreadable awk",
+  "  NR == 1 { sub(/^\\357\\273\\277/, \"\") }   # a UTF-8 byte-order mark, which Cargo accepts, is not part of the first line\n  { sub(/\\r$/, \"\") }\n  cont { scan($0); cont = (instr != \"\" || depth > 0); next }\n  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[ \\t]*(#|$)/ { next }\n",
+  "  { sub(/\\r$/, \"\") }\n  cont { scan($0); cont = (instr != \"\" || depth > 0); next }\n  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[ \\t]*(#|$)/ { next }\n"
+ ],
+ [
+  "B2 BOM strip removed, parse awk",
+  "  NR == 1 { sub(/^\\357\\273\\277/, \"\") }   # a UTF-8 byte-order mark, which Cargo accepts, is not part of the first line\n  { sub(/\\r$/, \"\") }\n  cont { scan($0); cont = (instr != \"\" || depth > 0); next }\n  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[[:space:]]*\\[/ {",
+  "  { sub(/\\r$/, \"\") }\n  cont { scan($0); cont = (instr != \"\" || depth > 0); next }\n  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[[:space:]]*\\[/ {"
+ ],
+ [
+  "C1 CR strip removed, parse awk",
+  "  { sub(/\\r$/, \"\") }\n  cont { scan($0); cont = (instr != \"\" || depth > 0); next }\n  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[[:space:]]*\\[/ {",
+  "  cont { scan($0); cont = (instr != \"\" || depth > 0); next }\n  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[[:space:]]*\\[/ {"
+ ],
+ [
+  "M4 CR strip removed, unreadable awk",
+  "  { sub(/\\r$/, \"\") }\n  cont { scan($0); cont = (instr != \"\" || depth > 0); next }\n  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[ \\t]*(#|$)/ { next }\n",
+  "  cont { scan($0); cont = (instr != \"\" || depth > 0); next }\n  !/^[ \\t]*(\\[|#|$)/ { begin($0) }\n  /^[ \\t]*(#|$)/ { next }\n"
+ ],
+ [
+  "M1 include-header line removed",
+  "    if (hq ~ /^\\[?include$/) { print \"include\"; mode = \"other\"; next }\n",
+  ""
+ ],
+ [
+  "M2 include header accepts one bracket only",
+  "hq ~ /^\\[?include$/",
+  "hq ~ /^include$/"
+ ],
+ [
+  "M5 unreadable-layer test removed",
+  "  if [ ! -r \"$f\" ]; then layerunread=1; refuse=1; continue; fi",
+  "  :"
+ ],
+ [
+  "M6 layer include case removed",
+  "      include) layerinc=1; refuse=1 ;;\n",
+  ""
+ ],
+ [
+  "M7 layer include message removed",
+  "[ -n \"$layerinc\" ] && echo \"lan-env: a parent or home cargo config has an include, which this check does not follow: remove it\"\n",
+  ""
+ ],
+ [
+  "M8 unreadable message removed",
+  "[ -n \"$layerunread\" ] && echo \"lan-env: a parent or home cargo config exists but cannot be read: fix its permissions or remove it\"\n",
+  ""
+ ],
+ [
+  "M9 unreadable layer without the refusal flag",
+  "layerunread=1; refuse=1; continue",
+  "layerunread=1; continue"
+ ],
+ [
+  "M10 include in a layer without the refusal flag",
+  "include) layerinc=1; refuse=1 ;;",
+  "include) layerinc=1 ;;"
+ ]
+]

@@ -328,6 +328,41 @@ mkroot $SIX; printf '[build] # C:\\dir\n' >>"$work/r/.cargo/config.toml"; run
 # that setting apart on mawk: it pins the behaviour for an awk that is not)
 mkroot $SIX; { printf '%s%s\n' "$BOM" 'include = "extra.toml"'; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run LC_ALL=C.UTF-8
 { [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT"; } && ok "a byte-order mark before an include key under a UTF-8 locale: refused" || bad "BOM under a UTF-8 locale: refused (rc=$RC: $OUT)"
+# ---- #155 r4: a line inside a multi-line value is part of the value, never a table header or a key
+prepend() {  # prepend <text>: put top-level lines before the [env] table of the repo config
+  { printf '%b' "$1"; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"
+}
+for form in 'array|x = [\n[1],\n]\n' 'triple double quote|x = """\n[build]\n"""\n' "triple single quote|x = '''\n[build]\n'''\n"; do
+  name=${form%%|*}; text=${form#*|}
+  mkroot $SIX; prepend "$text"'include = ["extra.toml"]\n'; run
+  { [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "an include after a multi-line $name value is not hidden: refused" || bad "multi-line $name hides include, repo: refused (rc=$RC: $OUT)"
+  mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml "$(printf '%b' "$text"'include = ["extra.toml"]\n')"; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+  { [ $RC -eq 1 ] && grep -qi "parent or home" <<<"$OUT" && grep -q "has an include" <<<"$OUT"; } && ok "an include after a multi-line $name value in a home layer: refused" || bad "multi-line $name hides include, home layer: refused (rc=$RC: $OUT)"
+  rm -rf "$work/home"
+  mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml "$(printf '%b' "$text"'env.OTA_URL = "VAL_hidden"\n')"; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+  { [ $RC -eq 1 ] && grep -q "defined in a parent or home" <<<"$OUT" && grep -q OTA_URL <<<"$OUT" && ! grep -q VAL_hidden <<<"$OUT"; } && ok "an env.NAME after a multi-line $name value in a home layer: refused, name only" || bad "multi-line $name hides env.X, home layer: refused (rc=$RC: $OUT)"
+  rm -rf "$work/home"
+done
+# a quote character inside a triple-quoted string does not end it
+mkroot $SIX; prepend 'x = """\nsaid "hi" and left\n[build]\n"""\ninclude = ["extra.toml"]\n'; run
+{ [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "a quote inside a multi-line string does not end it: the include after it is refused" || bad "quote inside a multi-line string: refused (rc=$RC: $OUT)"
+# the parser reads the same way: an [env] line INSIDE a string is not a setting
+mkroot SCRY_HOST MQTT_BROKER STT_BRIDGE_IP STORY_DAEMON_HOST STORY_DAEMON_IP; printf '[other]\nnote = """\n[env]\nOTA_URL = "VAL_fake"\n"""\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "unset:.*OTA_URL" <<<"$OUT"; } && ok "an [env] line inside a multi-line string sets nothing: OTA_URL unset" || bad "[env] inside a string: unset (rc=$RC: $OUT)"
+# a multi-line value that is NOT hiding anything stays green
+mkroot $SIX; printf '[build]\nrustflags = [\n  "-C", "x",\n  ["y"],\n]\nnote = """\nplain words\n"""\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a multi-line array and string in another table: green" || bad "multi-line values in another table: green (rc=$RC: $OUT)"
+mkroot $SIX; prepend 'note = """\ninclude = ["extra.toml"]\n"""\n'; run
+[ $RC -eq 0 ] && ok "the word include inside a multi-line string is not an include: green" || bad "include inside a string: green (rc=$RC: $OUT)"
+# a multi-line value under [env] is still refused, by its first line only
+mkroot $SIX; printf '[env]\nOTA_URL = [\n"a",\n]\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "cannot read line" <<<"$OUT"; } && ok "a multi-line value under [env]: still refused" || bad "multi-line value under [env]: refused (rc=$RC: $OUT)"
+# the exit code of a home layer defining a LAN name, in both spellings the header promises 1 for
+for body in $'[env]\nOTA_URL = "VAL_h"' 'env.OTA_URL = "VAL_h"'; do
+  mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml "$body"; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+  { [ $RC -eq 1 ] && grep -q "defined in a parent or home" <<<"$OUT" && grep -q OTA_URL <<<"$OUT"; } && ok "a home layer defining a LAN name ($body): exit 1, name only" || bad "home layer ($body): exit 1 (rc=$RC: $OUT)"
+  rm -rf "$work/home"
+done
 rm -rf "$work/.cargo"
 mkroot $SIX; run LAN_ADDR_EXAMPLES_OK=1
 [ $RC -eq 0 ] && ok "the examples switch still short-circuits" || bad "switch (rc=$RC)"
