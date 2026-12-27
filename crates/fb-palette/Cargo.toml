@@ -1,0 +1,8 @@
+[package]
+name = "fb-palette"
+version = "0.1.0"
+edition = "2021"
+description = "Pure no_std 4-bit indexed framebuffer core: a 16-slot adaptive RGB565 palette and two-pixels-per-byte packing for the games framebuffer. Host-testable."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
