@@ -265,6 +265,16 @@ class Echo(unittest.TestCase):
         self.assertEqual(ws.classify_line("[SCRY] -> host panicked (summoned)"), "panic", "no uid")
         self.assertEqual(ws.classify_line("[SCRY] 04a1b2c3 panicked (summoned)"), "panic", "no arrow")
 
+    def test_fault_text_after_the_summoned_echo_still_scores(self):
+        # the whole line must be the echo: text after "(summoned)" is a different line glued on, or a crash
+        self.assertEqual(ws.classify_line("[SCRY] 04a1b2c3 -> host (summoned) Exception 'x' mepc=0x2"), "panic")
+        self.assertEqual(ws.classify_line("[SCRY] 04a1b2c3 -> host (summoned)\rException 'x' mepc=0x2"), "panic", "after a CR")
+        self.assertEqual(ws.classify_line("[SCRY] 04a1b2c3 -> host (summoned)\npanicked at x"), "panic", "after an LF")
+
+    def test_a_uid_with_a_space_is_not_the_firmwares_echo(self):
+        # the uid is one token (hex); a space in it means this is not the line the firmware prints
+        self.assertEqual(ws.classify_line("[SCRY] 04a1 b2c3 -> panicked (summoned)"), "panic")
+
     def test_the_real_summoned_line_is_not_a_crash_in_main(self):
         code, text, _ = run_main(["/dev/x", "1"], [b"[SCRY] 04a1b2c3 -> gatekeeper (summoned)\n"])
         self.assertIn("trial 1/1: alive", text)
