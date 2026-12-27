@@ -46,3 +46,15 @@ fn one_set_five_warn_and_a_value_is_never_echoed() {
     assert_eq!(n, 5);
     assert!(!out.contains("SECRETVALUE") && !out.contains("SCRY_HOST"));
 }
+
+#[test]
+fn nonempty_passes_a_value_through() {
+    const H: &str = build_addr::nonempty("story-daemon.example");
+    assert_eq!(H, "story-daemon.example");
+}
+
+#[test]
+#[should_panic(expected = "empty value")]
+fn nonempty_panics_on_an_empty_value() {
+    let _ = build_addr::nonempty(std::hint::black_box(""));
+}

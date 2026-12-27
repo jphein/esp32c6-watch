@@ -36,6 +36,7 @@ row "spaces around the dots are red"        j.md  "host 10 . 1 . 2 . 3 here" 1
 row "spaces after the dots are red"         j.md  "host 192. 168. 1. 7" 1
 row "leading zeros are red"                 j.md  "host 010.001.002.003" 1
 row "leading zeros, 192.168, are red"       j.md  "host 192.168.001.007" 1
+row "leading zero on the second octet 168 is red"  j.md  "host 192.0168.1.7" 1
 row "leading zeros, 172.16, are red"        j.md  "host 172.016.000.001" 1
 row "dotted hex 10/8 is red"                j.md  "host 0x0a.0x01.0x02.0x03" 1
 row "dotted hex 192.168 is red"             j.md  "host 0xC0.0xA8.0x01.0x07" 1

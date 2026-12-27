@@ -62,7 +62,7 @@ const _: () =
 /// Set `STORY_DAEMON_HOST` in the gitignored `.cargo/config.toml` (unset it is
 /// `story-daemon.example`, which does not resolve, so the literal fallback runs).
 const DAEMON_HOST: &str = match option_env!("STORY_DAEMON_HOST") {
-    Some(h) => h,
+    Some(h) => build_addr::nonempty(h),
     None => "story-daemon.example",
 };
 

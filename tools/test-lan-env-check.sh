@@ -38,13 +38,19 @@ mkroot $SIX; sed -i 's/^SCRY_HOST=.*/# SCRY_HOST="x"/' "$work/r/.cargo/config.to
 { [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "a commented-out line is not set: red" || bad "commented-out line: red (rc=$RC)"
 mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="VAL_LEAK"/;s/^OTA_URL=.*/# OTA_URL="VAL_LEAK"/' "$work/r/.cargo/config.toml"; run
 { [ $RC -eq 1 ] && ! grep -q VAL_ <<<"$OUT"; } && ok "the report never echoes a value" || bad "the report echoes a value (rc=$RC)"
+mkroot; printf '[other]\nSCRY_HOST="VAL_x"\nOTA_URL="VAL_x"\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "a variable in another table is not set: red" || bad "variable in another table: red (rc=$RC)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST = { value = "", force = true }/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "an inline table with an empty value is not set: red" || bad "empty inline table: red (rc=$RC)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST = { value = "VAL_x", force = true }/' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "an inline table with a value is set: green" || bad "inline table with a value: green (rc=$RC)"
 rm -rf "$work/r"; run
 [ $RC -eq 2 ] && ok "no config file: exit 2" || bad "no config file: exit 2 (rc=$RC)"
 # wiring: the check is only worth anything if the gate calls it, CI opts out by name, and the build warns.
 grep -q 'tools/lan-env-check.sh' tools/preflight.sh && ok "preflight.sh calls the check" || bad "preflight.sh calls the check"
-[ "$(grep -c 'LAN_ADDR_EXAMPLES_OK' .github/workflows/preflight.yml)" -ge 2 ] && ok "CI sets the switch in both jobs" || bad "CI sets the switch in both jobs"
+grep -qE '^  LAN_ADDR_EXAMPLES_OK: "1"' .github/workflows/preflight.yml && ok "CI sets the switch for every job (workflow-level env)" || bad "CI sets the switch for every job"
 grep -q 'unset_warnings' build.rs && ok "build.rs emits the warnings" || bad "build.rs emits the warnings"
-grep -q 'LAN_ADDR_EXAMPLES_OK' README.md .cargo/config.example.toml && ok "the docs name the switch" || bad "the docs name the switch"
+{ grep -q 'LAN_ADDR_EXAMPLES_OK' README.md && grep -q 'LAN_ADDR_EXAMPLES_OK' .cargo/config.example.toml; } && ok "the docs name the switch" || bad "the docs name the switch"
 for v in $SIX; do
   if grep -q "\"$v\"" crates/build-addr/src/lib.rs && grep -rq "option_env!(\"$v\")" src; then ok "$v: in LAN_VARS and read by option_env!"; else bad "$v: in LAN_VARS and read by option_env!"; fi
 done

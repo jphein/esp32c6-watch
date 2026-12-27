@@ -12,10 +12,15 @@
 # Exit 2: environment problem, or the positive control failed.
 # LAN_AUDIT_ROOT=<dir> audits a git work tree other than this one (tests).
 set -u
-cd "${LAN_AUDIT_ROOT:-$(dirname "${BASH_SOURCE[0]}")/..}" || exit 2
-RE='(^|[^0-9.])(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)'
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2   # the helper next to this script, wherever the cwd is
+cd "${LAN_AUDIT_ROOT:-$HERE/..}" || exit 2
+RE='(^|[^0-9.])(0*10 *\. *[0-9]{1,3}|0*192 *\. *0*168|0*172 *\. *0*(1[6-9]|2[0-9]|3[01])) *\. *[0-9]{1,3} *\. *[0-9]{1,3}([^0-9]|$)'   # dotted: spaces and leading zeros allowed
 RE2='(Ipv4Addr(ess)?::new|IpAddress::v4|Ipv4Cidr::new)\( *(10|192, *168|172, *(1[6-9]|2[0-9]|3[01])), *[0-9]{1,3}, *[0-9]{1,3}([^0-9]|$)'   # Ipv4Address::new(10, 0, 6, 1)
 RE3='\[ *(10, *[0-9]{1,3}|192, *168|172, *(1[6-9]|2[0-9]|3[01])), *[0-9]{1,3}, *[0-9]{1,3} *\]'   # a bare octet array: [10, 0, 6, 107]
+HX='0x0*[0-9a-f]{1,2}'
+RE4='(^|[^0-9a-z_.])(0x0*0a *\. *'"$HX"'|0x0*c0 *\. *0x0*a8|0x0*ac *\. *0x0*1[0-9a-f]) *\. *'"$HX"' *\. *'"$HX"'([^0-9a-z]|$)'   # dotted hex
+RE5='(^|[^0-9a-z_])(0x0*0a[0-9a-f]{6}|0x0*c0a8[0-9a-f]{4}|0x0*ac1[0-9a-f][0-9a-f]{4})([^0-9a-z_]|$)'   # a hex integer
+RE6='\[ *(0x0*0a *, *'"$HX"'|0x0*c0 *, *0x0*a8|0x0*ac *, *0x0*1[0-9a-f]) *, *'"$HX"' *, *'"$HX"' *\]'   # a hex octet array
 # Positive control: the pattern must see an address, and must pass an RFC 5737 one.
 printf 'x 10.1.2.3 y\n' | grep -qE "$RE" || { echo "audit: pattern misses 10/8" >&2; exit 2; }
 printf 'x 192.168.0.1:80\n' | grep -qE "$RE" || { echo "audit: pattern misses 192.168/16" >&2; exit 2; }
@@ -27,10 +32,22 @@ printf 'Ipv4Address::new(10, 0, 6, 129)' | grep -qE "$RE2" || { echo "audit: com
 printf 'Ipv4Address::new(192, 0, 2, 11)' | grep -qE "$RE2" && { echo "audit: comma pattern flags 192.0.2" >&2; exit 2; }
 printf 'let a = [10, 0, 6, 107];' | grep -qE "$RE3" || { echo "audit: array pattern misses" >&2; exit 2; }
 printf 'let a = [192, 0, 2, 107];' | grep -qE "$RE3" && { echo "audit: array pattern flags 192.0.2" >&2; exit 2; }
+printf 'x 10 . 1 . 2 . 3' | grep -qE "$RE" || { echo "audit: spaced pattern misses" >&2; exit 2; }
+printf 'x 010.001.002.003' | grep -qE "$RE" || { echo "audit: leading-zero pattern misses" >&2; exit 2; }
+printf 'x 10.1.2.3456' | grep -qE "$RE" && { echo "audit: pattern flags a four-digit octet" >&2; exit 2; }
+printf 'x 0x0a.0x01.0x02.0x03' | grep -iqE "$RE4" || { echo "audit: dotted hex pattern misses" >&2; exit 2; }
+printf 'x 0x0a010203;' | grep -iqE "$RE5" || { echo "audit: hex integer pattern misses" >&2; exit 2; }
+printf 'x [0x0a, 0x00, 0x06, 0x6b]' | grep -iqE "$RE6" || { echo "audit: hex array pattern misses" >&2; exit 2; }
+printf 'x 0x0a, 0x0a0b, 0xff0000, [0x0a, 0x0b, 0x0c, 0x0d, 0x0e]' | grep -iqE -e "$RE4" -e "$RE5" -e "$RE6" && { echo "audit: a hex pattern flags a non-address" >&2; exit 2; }
+python3 -I "$HERE/lan-addr-multiline.py" --selftest || exit 2
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "audit: not a git tree" >&2; exit 2; }
 # Cargo.lock holds crate versions, and the audit and its rows carry private-range addresses ON PURPOSE (the
-# positive controls and the rows that must go red), so those three paths are not scanned.
-out=$(git grep -InE -e "$RE" -e "$RE2" -e "$RE3" -- . ':!Cargo.lock' ':!tools/lan-addr-audit.sh' ':!tools/test-lan-addr-audit.sh' | cut -d: -f1,2)
+# positive controls and the rows that must go red), so those paths (and the multi-line helper's, which holds its self-test) are not scanned.
+out=$(
+  { git grep -InE -e "$RE" -e "$RE2" -e "$RE3" -- . ':!Cargo.lock' ':!tools/lan-addr-audit.sh' ':!tools/test-lan-addr-audit.sh' ':!tools/lan-addr-multiline.py' | cut -d: -f1,2
+    git grep -InEi -e "$RE4" -e "$RE5" -e "$RE6" -- . ':!Cargo.lock' ':!tools/lan-addr-audit.sh' ':!tools/test-lan-addr-audit.sh' ':!tools/lan-addr-multiline.py' | cut -d: -f1,2
+    python3 -I "$HERE/lan-addr-multiline.py"   # git grep is line-based: this half reads files whole
+  } | sort -u)
 [ -z "$out" ] && exit 0
 sed 's/^/LAN /' <<<"$out"
 exit 1

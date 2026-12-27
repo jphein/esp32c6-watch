@@ -27,6 +27,12 @@ on:
 permissions:
   contents: read
 
+# CI compiles the RFC 5737 documentation addresses on purpose (the real addresses live in a build host's
+# gitignored config), so it opts out of tools/lan-env-check.sh, which fails a real build that leaves a LAN
+# variable unset. A real firmware build must NOT set this.
+env:
+  LAN_ADDR_EXAMPLES_OK: "1"
+
 jobs:
   # Fast feedback: pure-logic crates, host target, seconds not minutes.
   host-tests:

@@ -50,11 +50,38 @@ pub const fn ipv4(s: &str) -> [u8; 4] {
     }
 }
 
-/// The build variables whose unset state means a documentation address is compiled in (stub: the next commit
-/// fills it in).
-pub const LAN_VARS: &[&str] = &[];
+/// The build variables whose unset state means a documentation address is compiled in. `tools/lan-env-check.sh`
+/// reads this list, `build.rs` warns for each unset one, and every one is read with `option_env!` in `src/net`.
+pub const LAN_VARS: &[&str] = &[
+    "OTA_URL",
+    "SCRY_HOST",
+    "MQTT_BROKER",
+    "STT_BRIDGE_IP",
+    "STORY_DAEMON_HOST",
+    "STORY_DAEMON_IP",
+];
 
-/// Write one `cargo:warning=` line per unset (or empty) variable of [`LAN_VARS`]; returns how many (stub).
-pub fn unset_warnings<'a>(_get: impl Fn(&str) -> Option<&'a str>, _out: &mut impl core::fmt::Write) -> Result<usize, core::fmt::Error> {
-    Ok(0)
+/// Write one `cargo:warning=` line per unset (or empty) variable of [`LAN_VARS`] and return how many. `get`
+/// answers "what is this variable's value"; a value is never written, only the variable's name.
+pub fn unset_warnings<'a>(
+    get: impl Fn(&str) -> Option<&'a str>,
+    out: &mut impl core::fmt::Write,
+) -> Result<usize, core::fmt::Error> {
+    let mut n = 0;
+    for v in LAN_VARS {
+        if get(v).is_none_or(|s| s.is_empty()) {
+            writeln!(out, "cargo:warning={v} unset, using documentation address")?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// A build value that must not be empty: an empty `STORY_DAEMON_HOST` would resolve to nothing. In a `const`, an
+/// empty value is a compile error.
+pub const fn nonempty(s: &str) -> &str {
+    if s.is_empty() {
+        panic!("empty value in the build environment (set it, or leave the variable unset)");
+    }
+    s
 }

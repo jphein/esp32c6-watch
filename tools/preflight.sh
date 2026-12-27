@@ -64,6 +64,14 @@ if [[ ! -f .cargo/config.toml ]]; then
   exit 2
 fi
 
+# A real build must set every LAN variable (OTA_URL, SCRY_HOST, MQTT_BROKER, STT_BRIDGE_IP, STORY_DAEMON_HOST,
+# STORY_DAEMON_IP): unset, each compiles in a documentation address that routes nowhere and the feature fails on
+# the device. CI sets LAN_ADDR_EXAMPLES_OK=1 (a real build must not). Names only are printed, never a value.
+if ! lan_env=$(tools/lan-env-check.sh 2>&1); then
+  echo "preflight: $lan_env" >&2
+  exit 2
+fi
+
 BUILDER=cargo
 SKIP_TESTS=0
 TESTS_ONLY=0
@@ -255,6 +263,13 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
   else
     fail "LAN address in a tracked file (tools/lan-addr-audit.sh)"
     head -8 <<<"$audit" | sed 's/^/        /'
+  fi
+  note "LAN env check rows (tools/test-lan-env-check.sh)"
+  if audit=$(tools/test-lan-env-check.sh 2>&1); then
+    pass "lan-env-check: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "lan-env-check rows"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
   fi
   note "LAN audit rows (tools/test-lan-addr-audit.sh)"
   if audit=$(tools/test-lan-addr-audit.sh 2>&1); then
