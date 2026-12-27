@@ -191,7 +191,7 @@ export component LightsOverlay {
             : (root.area == "" ? "\u{2014}" : root.area)));
         color: root.status == 1 ? Theme.ink
             : (root.status == 0 ? Theme.dim : Theme.soft);
-        font-size: 22px; font-weight: 700;
+        font-size: Theme.t-value; font-weight: 700;
     }
 
     // ---------------- caption / feedback line ----------------

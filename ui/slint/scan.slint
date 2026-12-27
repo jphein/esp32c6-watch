@@ -50,7 +50,7 @@ export component RadioScanOverlay {
                     horizontal-alignment: center;
                     text: "\u{26a0}  WiFi + BLE GO OFF";
                     color: Theme.warn;
-                    font-size: 22px;
+                    font-size: Theme.t-value;
                     font-weight: 700;
                     letter-spacing: 1px;
                 }
@@ -66,7 +66,7 @@ export component RadioScanOverlay {
                     wrap: word-wrap;
                     text: "Mesh + BLE disconnect now, restore on exit.";
                     color: Theme.dim;
-                    font-size: 14px;
+                    font-size: Theme.t-label;
                 }
             }
         }
@@ -162,15 +162,15 @@ export component RadioScanOverlay {
                     }
                     Text {
                         x: parent.width - self.width - 172px; y: (parent.height - self.height) / 2;
-                        text: pan.channel; color: Theme.soft; font-size: 14px;
+                        text: pan.channel; color: Theme.soft; font-size: Theme.t-label;
                     }
                     Text {
                         x: parent.width - self.width - 74px; y: (parent.height - self.height) / 2;
-                        text: pan.rssi; color: Theme.soft; font-size: 14px;
+                        text: pan.rssi; color: Theme.soft; font-size: Theme.t-label;
                     }
                     Text {
                         x: parent.width - self.width - 12px; y: (parent.height - self.height) / 2;
-                        text: pan.devices; color: Theme.dim; font-size: 14px;
+                        text: pan.devices; color: Theme.dim; font-size: Theme.t-label;
                     }
                 }
             }
@@ -180,19 +180,19 @@ export component RadioScanOverlay {
             x: 0; y: 250px; width: 100%; height: 60px;
             alignment: center; spacing: 8px;
             Text { horizontal-alignment: center; text: "NO PANS HEARD"; color: Theme.faint; font-size: 18px; letter-spacing: 2px; }
-            Text { horizontal-alignment: center; text: "sweeping 11-26..."; color: Theme.dim; font-size: 14px; }
+            Text { horizontal-alignment: center; text: "sweeping 11-26..."; color: Theme.dim; font-size: Theme.t-label; }
         }
 
         // Footer: mesh paused + live counters, then the honesty caption.
         Text {
             x: (parent.width - self.width) / 2; y: 410px;
             text: "Mesh paused \u{00b7} \{root.scan-frames} fr \u{00b7} \{root.scan-sweep}s";
-            color: Theme.soft; font-size: 14px; letter-spacing: 1px;
+            color: Theme.soft; font-size: Theme.t-label; letter-spacing: 1px;
         }
         Text {
             x: (parent.width - self.width) / 2; y: 432px;
             text: "passive \u{00b7} headers only \u{00b7} payloads encrypted";
-            color: Theme.faint; font-size: 13px;
+            color: Theme.faint; font-size: Theme.t-caption;
         }
     }
 
@@ -200,7 +200,7 @@ export component RadioScanOverlay {
     if root.scan-phase == 2: VerticalLayout {
         x: 0; y: 0; width: 100%; height: 100%;
         alignment: center; spacing: 14px;
-        Text { horizontal-alignment: center; text: "RESTORING RADIOS"; color: Theme.soft; font-size: 22px; font-weight: 600; letter-spacing: 3px; }
+        Text { horizontal-alignment: center; text: "RESTORING RADIOS"; color: Theme.soft; font-size: Theme.t-value; font-weight: 600; letter-spacing: 3px; }
         Text { horizontal-alignment: center; text: "reconnecting mesh + BLE..."; color: Theme.dim; font-size: 16px; }
     }
 
@@ -209,7 +209,7 @@ export component RadioScanOverlay {
         VerticalLayout {
             x: 0; y: 156px; width: 100%; height: 140px;
             alignment: start; spacing: 14px;
-            Text { horizontal-alignment: center; text: "SCAN ERROR"; color: Theme.warn; font-size: 26px; font-weight: 700; letter-spacing: 3px; }
+            Text { horizontal-alignment: center; text: "SCAN ERROR"; color: Theme.warn; font-size: Theme.t-title; font-weight: 700; letter-spacing: 3px; }
             Text { horizontal-alignment: center; wrap: word-wrap; text: "The radios could not be restored."; color: Theme.soft; font-size: 16px; }
         }
         // REBOOT — shared PillButton danger variant (Recipe D): pressed

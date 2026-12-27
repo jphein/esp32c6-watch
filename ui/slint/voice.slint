@@ -70,7 +70,7 @@ export component VoicePage {
         y: 200px;
         text: "Hold to talk";
         color: Theme.soft;
-        font-size: 22px;
+        font-size: Theme.t-value;
         letter-spacing: 1px;
     }
 
@@ -83,7 +83,7 @@ export component VoicePage {
         y: 200px;
         text: "Connecting\u{2026}";
         color: Theme.dim;
-        font-size: 22px;
+        font-size: Theme.t-value;
         letter-spacing: 1px;
     }
 
@@ -93,7 +93,7 @@ export component VoicePage {
         y: 150px;
         text: "LISTENING";
         color: Theme.accent;
-        font-size: 22px;
+        font-size: Theme.t-value;
         font-weight: 700;
         letter-spacing: 3px;
     }
@@ -131,7 +131,7 @@ export component VoicePage {
         wrap: word-wrap;
         text: root.transcript;
         color: Theme.ink;
-        font-size: 22px;
+        font-size: Theme.t-value;
         font-weight: 600;
     }
 
@@ -222,7 +222,7 @@ export component VoicePage {
             : (root.voice-state == 3 ? "hold to talk again"
             : (root.voice-state == 4 ? "hold to retry" : "press \u{0026} hold"))));
         color: Theme.dim;
-        font-size: 14px;
+        font-size: Theme.t-label;
         letter-spacing: 1px;
     }
 }

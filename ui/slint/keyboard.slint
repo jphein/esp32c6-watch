@@ -217,7 +217,7 @@ export component KeyboardPane {
                 y: (parent.height - self.height) / 2;
                 text: "\u{2713}";
                 color: dta.pressed ? Theme.accent : Theme.on-accent;
-                font-size: 22px;
+                font-size: Theme.t-value;
                 font-weight: 700;
             }
             dta := TouchArea { clicked => { root.done(); } }

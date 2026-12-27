@@ -168,7 +168,7 @@ export component PingOverlay {
             : (root.peer == "" ? "THE FLEET" : root.peer));
         color: !root.mesh-on ? Theme.soft
             : (root.state == 2 ? Theme.warm : Theme.ink);
-        font-size: 22px; font-weight: 700;
+        font-size: Theme.t-value; font-weight: 700;
     }
 
     // ---------------- caption / feedback line ----------------

@@ -147,7 +147,7 @@ export component LightsOverlay {
             x: (parent.width - self.width) / 2; y: 152px;
             text: root.lit ? "LIGHTS ON" : "TAP TO LIGHT";
             color: button.g.with-alpha(0.9);
-            font-size: 14px; font-weight: 700; letter-spacing: 2px;
+            font-size: Theme.t-label; font-weight: 700; letter-spacing: 2px;
         }
 
         ta := TouchArea { clicked => { root.cmd(0); } }
@@ -157,7 +157,7 @@ export component LightsOverlay {
     if root.status == 0: Text {
         x: (parent.width - self.width) / 2; y: 348px;
         text: "Finding your room\u{2026}";
-        color: Theme.dim; font-size: 22px; letter-spacing: 1px;
+        color: Theme.dim; font-size: Theme.t-value; letter-spacing: 1px;
     }
     if root.status == 1: Text {
         x: 44px; y: 344px;
@@ -169,7 +169,7 @@ export component LightsOverlay {
     if root.status == 2: Text {
         x: (parent.width - self.width) / 2; y: 348px;
         text: "No room presence";
-        color: Theme.soft; font-size: 22px; font-weight: 600;
+        color: Theme.soft; font-size: Theme.t-value; font-weight: 600;
     }
     if root.status == 3: Text {
         x: 44px; y: 344px;
