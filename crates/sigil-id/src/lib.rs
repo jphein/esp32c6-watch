@@ -274,7 +274,16 @@ pub const FLEET_ENV: &str = match option_env!("FLEET_NODES") {
 /// Look `id` up in a `"id=sigil,id=sigil"` table. Entries that do not parse (no `=`, an id outside 0..=255, an
 /// empty sigil) are skipped; the first entry for an id wins.
 pub fn lookup_node(table: &'static str, id: u8) -> Option<&'static str> {
-    let _ = (table, id);
+    for entry in table.split(',') {
+        let Some((n, sigil)) = entry.split_once('=') else { continue };
+        let (n, sigil) = (n.trim(), sigil.trim());
+        if sigil.is_empty() {
+            continue;
+        }
+        if n.parse::<u8>() == Ok(id) {
+            return Some(sigil);
+        }
+    }
     None
 }
 
