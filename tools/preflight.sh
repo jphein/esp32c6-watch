@@ -245,6 +245,15 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
     grep -E '^TASK ' <<<"$audit" | head -12 | sed 's/^/        /'
   fi
 
+  # #114: the image credential audit (host test on made-up values, no device, no real secret).
+  note "image credential audit (#114)"
+  if ica=$(python3 -I tools/test_image_cred_audit.py 2>&1); then
+    pass "image-cred-audit: $(grep -E '^Ran ' <<<"$ica")"
+  else
+    fail "tools/test_image_cred_audit.py"
+    tail -12 <<<"$ica" | sed 's/^/        /'
+  fi
+
   # #92: every non-pin board constant has a real reader (pins are documentation
   # of record by design; see src/board/mod.rs). Text scan, no build: cheap.
   note "board constants (#92)"

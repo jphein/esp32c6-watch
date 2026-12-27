@@ -147,3 +147,32 @@ Slots grew 4MB → **6MB** (ota_0 @0x10000, ota_1 @0x610000, config @0xC10000).
 Deployed via a full USB flash with the new `partitions.csv` on every watch —
 **config records wiped by the move** (theme/toggles re-set once; creds are
 baked). OTA images up to ~6.2MB now fit; the ota_push gate is updated.
+
+## An image is a credential-bearing artifact (#114)
+
+`watch.bin` embeds the WiFi SSID and password the build was given (`WIFI_SSID`, `WIFI_PASS` in the gitignored
+`.cargo/config.toml`), as plain strings. Anyone who gets a copy of the image reads them.
+
+- **Embed one network only.** Build with the credentials of the network that watch joins. Roaming between access
+  points of that SSID (#57) needs nothing else; do not put other networks' credentials in the build environment.
+- **Serve it one-shot.** Start the static server for the update, then take it down; do not leave an OTA server
+  running, and do not leave copies of `watch.bin` on shared or synced disks.
+- **Check the image.** `tools/image-cred-audit.py watch.bin --allow <joined ssid> --allow <joined password>
+  --deny-file <private list>` fails (exit 1) if any value from your private list is in the image outside the joined
+  network's own values, and refuses to pass (exit 2) if it cannot find the joined values in it, if the list is empty,
+  a file is missing, an argument is wrong, or any value is shorter than 4 bytes. It names deny-file line numbers and
+  argument positions, never values, and prints only the class name of an unexpected error.
+  - *What counts:* an occurrence of a listed value that does not lie wholly inside an occurrence of an allowed value.
+    A listed name that merely contains the joined name (a 5 GHz sibling `<joined>-5g`) is a leak; one that sits inside
+    the joined name is not.
+  - *Deny file:* one value per line, kept outside the repo, mode 0600. A comment is `#` alone or a line starting with
+    `# `; `#value` is a value. An entry with a leading or trailing blank is refused (a typo there would never match):
+    put it in double quotes (`"my pass "`), which is also how to list a value that starts with `# `.
+    An entry with a quote at one end only is refused too (a typo would never match); a value that starts or ends with
+    a quote is written wrapped: `""like this""`. A file with a NUL byte or a UTF-16/UTF-32 mark is refused
+    ("encoding"): save it as UTF-8. The summary line counts the comment lines it skipped, so an unquoted `# password`
+    that became a comment shows up.
+  - *Limits:* the "wholly inside" test is quadratic in the worst case (a real image is nowhere near it); plain UTF-8 strings only; a compressed or flash-encrypted image is not searched (a clean result for one
+    proves nothing, and the check refuses it because the joined values are not found). The allowed values are on the
+    command line, so another user of a shared host can read them in the process list; they are the joined network's
+    own values, already in the image.
