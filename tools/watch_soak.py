@@ -43,12 +43,13 @@ def window_warning(watch_s):
 BANNER = "ESP-ROM:esp32c6"
 
 
-# Lines the firmware echoes with UNTRUSTED text in them: a rejected notification (src/notify.rs) and a rejected
-# OTA announce (src/net/ota_http.rs) print the payload that was refused. That text can hold any crash phrase or a
+# Lines the firmware echoes with UNTRUSTED text in them: a rejected notification (src/notify.rs), a rejected
+# OTA announce (src/net/ota_http.rs), a received say (`[SAY] from <peer>: <text>`, src/main.rs) and a refused
+# scry tap (`[SCRY] tap refused: <first line>`, src/net/scry_client.rs) print the payload they were given. That text can hold any crash phrase or a
 # boot banner, so such a line is neither a crash nor a boot. Only a line that STARTS with one of these is exempt.
 # Named limit: the firmware prints the payload verbatim, so a payload holding a newline starts a new serial line
 # that no prefix covers; closing that needs the firmware to escape what it echoes (#143).
-ECHO_PREFIXES = ("[NOTIFY] rejected (", "[OTA] announce rejected (")
+ECHO_PREFIXES = ("[NOTIFY] rejected (", "[OTA] announce rejected (", "[SAY] from ", "[SCRY] tap refused: ")
 
 
 def is_echo(s):

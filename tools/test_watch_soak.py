@@ -224,6 +224,31 @@ class Echo(unittest.TestCase):
         self.assertEqual(ws.classify_line("Exception 'x' mepc=0x2 after [NOTIFY] rejected (malformed: y)"), "panic")
         self.assertEqual(ws.count_banners("ESP-ROM:esp32c6 then [OTA] announce rejected (bad build id: z)"), 1)
 
+    def test_the_say_and_scry_echoes_do_not_score_either(self):
+        # src/main.rs: println!("[SAY] from {}: {}", peer, text); src/net/scry_client.rs: "[SCRY] tap refused: {}"
+        for pre in ("[SAY] from node7: {}", "[SCRY] tap refused: {}"):
+            for phrase in self.PHRASES:
+                line = pre.format(phrase)
+                self.assertIsNone(ws.classify_line(line), line)
+        self.assertEqual(ws.count_banners("[SAY] from node7: ESP-ROM:esp32c6"), 0)
+        self.assertEqual(ws.count_banners("[SCRY] tap refused: ESP-ROM:esp32c6"), 0)
+
+    def test_a_say_or_scry_line_that_is_not_the_echo_still_scores(self):
+        self.assertEqual(ws.classify_line("[SAY] panicked at say.rs"), "panic", "no 'from ' after [SAY]")
+        self.assertEqual(ws.classify_line("[SCRY] tap ok then Exception 'x' mepc=0x2"), "panic", "not the refusal echo")
+        self.assertEqual(ws.classify_line("[SCRY] tap refused Exception 'x' mepc=0x2"), "panic", "no colon after refused")
+
+    def test_an_indented_echo_line_is_still_an_echo(self):
+        # a serial capture can lead a line with blanks; the exemption reads past them
+        self.assertIsNone(ws.classify_line("   [NOTIFY] rejected (malformed: panicked)"))
+        self.assertIsNone(ws.classify_line("\t[SAY] from node7: access fault"))
+        self.assertEqual(ws.count_banners("  [OTA] announce rejected (malformed: ESP-ROM:esp32c6)"), 0)
+
+    def test_a_prefix_without_its_open_paren_is_not_an_echo(self):
+        # the firmware prints "rejected (" and "announce rejected (": the paren is part of what is exempt
+        self.assertEqual(ws.classify_line("[NOTIFY] rejected Exception 'x' mepc=0x2"), "panic")
+        self.assertEqual(ws.classify_line("[OTA] announce rejected Exception 'x' mepc=0x2"), "panic")
+
     def test_main_does_not_score_an_echoed_crash_phrase(self):
         script = [b"[NOTIFY] rejected (malformed: panicked Exception 'x' access fault)\n",
                   b"[OTA] announce rejected (malformed: ESP-ROM:esp32c6)\n",
