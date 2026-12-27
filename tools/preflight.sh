@@ -320,6 +320,36 @@ for feat in "${COMBOS[@]}"; do
   [[ -f "$elf" ]] || { fail "$label: no ELF to measure"; continue; }
 
   read -r gap rom_used rom_end <<<"$(measure "$elf")"
+  if [[ "$label" == "default" ]]; then
+    echo "ROMDUMP-BEGIN $label"
+    "$RE" -S -W "$elf" | cut -c1-120
+    "$NM" -S --size-sort -C "$elf" > "$REPO/.romdump.nm" 2>/dev/null || true
+    echo "ROMDUMP-TOP"
+    tail -120 "$REPO/.romdump.nm" | cut -c1-150
+    echo "ROMDUMP-GROUPS"
+    python3 - "$REPO/.romdump.nm" <<'PYEOF' || true
+import re, sys, collections
+g = collections.Counter(); n = collections.Counter()
+for line in open(sys.argv[1], errors="replace"):
+    parts = line.rstrip("\n").split(" ", 3)
+    if len(parts) < 4:
+        continue
+    try:
+        size = int(parts[1], 16)
+    except ValueError:
+        continue
+    name = parts[3]
+    name = re.sub(r"<[^<>]*>", "<>", name)
+    name = re.sub(r"<[^<>]*>", "<>", name)
+    segs = name.split("::")
+    key = "::".join(segs[:3]) if len(segs) > 1 else name[:50]
+    g[key] += size
+    n[key] += 1
+for k, v in g.most_common(70):
+    print(f"{v:9d} {n[k]:5d} {k[:100]}")
+PYEOF
+    echo "ROMDUMP-END"
+  fi
   # Guard against measuring nothing: an unreadable ELF yields gap 0, which would
   # otherwise be reported as a stack-floor violation and send someone trimming
   # the heap to fix a broken scp.
