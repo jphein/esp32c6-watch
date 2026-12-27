@@ -123,7 +123,7 @@ export component EnergyPage {
             x: 40px; y: 398px;
             text: root.importing ? "IMPORT" : (root.exporting ? "EXPORT" : "IDLE");
             color: root.importing ? Theme.warn : (root.exporting ? Theme.accent : Theme.dim);
-            font-size: 14px; letter-spacing: 2px;
+            font-size: Theme.t-label; letter-spacing: 2px;
         }
         Text {
             x: parent.width - self.width - 40px; y: 366px;
@@ -136,7 +136,7 @@ export component EnergyPage {
         Text {
             x: (parent.width - self.width) / 2; y: 452px;
             text: "home \u{00b7} via Home Assistant";
-            color: Theme.faint; font-size: 13px; letter-spacing: 1px;
+            color: Theme.faint; font-size: Theme.t-caption; letter-spacing: 1px;
         }
     }
 }
