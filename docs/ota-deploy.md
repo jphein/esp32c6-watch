@@ -147,3 +147,17 @@ Slots grew 4MB → **6MB** (ota_0 @0x10000, ota_1 @0x610000, config @0xC10000).
 Deployed via a full USB flash with the new `partitions.csv` on every watch —
 **config records wiped by the move** (theme/toggles re-set once; creds are
 baked). OTA images up to ~6.2MB now fit; the ota_push gate is updated.
+
+## An image is a credential-bearing artifact (#114)
+
+`watch.bin` embeds the WiFi SSID and password the build was given (`WIFI_SSID`, `WIFI_PASS` in the gitignored
+`.cargo/config.toml`), as plain strings. Anyone who gets a copy of the image reads them.
+
+- **Embed one network only.** Build with the credentials of the network that watch joins. Roaming between access
+  points of that SSID (#57) needs nothing else; do not put other networks' credentials in the build environment.
+- **Serve it one-shot.** Start the static server for the update, then take it down; do not leave an OTA server
+  running, and do not leave copies of `watch.bin` on shared or synced disks.
+- **Check the image.** `tools/image-cred-audit.py watch.bin --allow <joined ssid> --allow <joined password>
+  --deny-file <private list>` fails (exit 1) if any other value from your private list is in the image, and
+  refuses to pass (exit 2) if it cannot find the joined network in it, if the list is empty or a file is missing.
+  It names deny-file line numbers, never values. Keep the list outside the repo. Limit: plain UTF-8 strings only.
