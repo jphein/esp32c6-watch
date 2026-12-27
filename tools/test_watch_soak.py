@@ -183,5 +183,60 @@ class Generic(unittest.TestCase):
         self.assertIn("CRASH RATE: 1/2 = 50%", "\n".join(lines))
 
 
+class Echo(unittest.TestCase):
+    """Lines the firmware echoes with UNTRUSTED text in them (src/notify.rs, src/net/ota_http.rs): the text
+    can hold any crash phrase or a boot banner and must not score (#143)."""
+
+    PHRASES = [
+        "thread 'main' panicked at x",
+        "Instruction access fault mepc=0x2",
+        "Exception 'Illegal instruction' mepc=0x1",
+        "ppRxFragmentProc",
+        "Load access fault",
+        "Checksum failed",
+        "No bootable app",
+        "waiting for download",
+    ]
+    PREFIXES = ["[NOTIFY] rejected (malformed: {})", "[OTA] announce rejected (malformed: {})",
+                "[OTA] announce rejected (bad build id: {})", "[OTA] announce rejected (url not http://): {}"]
+
+    def test_no_crash_phrase_scores_inside_an_echo_line(self):
+        for pre in self.PREFIXES:
+            for phrase in self.PHRASES:
+                line = pre.format(phrase)
+                self.assertIsNone(ws.classify_line(line), line)
+
+    def test_an_echoed_boot_banner_is_not_a_boot(self):
+        self.assertEqual(ws.count_banners("[NOTIFY] rejected (malformed: ESP-ROM:esp32c6 ESP-ROM:esp32c6)"), 0)
+        self.assertEqual(ws.count_banners("ESP-ROM:esp32c6-20220919"), 1, "a real banner still counts")
+
+    def test_a_real_fault_line_still_scores(self):
+        self.assertEqual(ws.classify_line("Exception 'Instruction access fault' mepc=0x00000002"), "panic")
+        self.assertEqual(ws.classify_line("thread 'main' panicked at src/main.rs:1"), "panic")
+
+    def test_an_echo_line_that_is_not_one_of_the_untrusted_ones_is_not_exempt(self):
+        # only the prefixes that print outside text are exempt; a crash line that merely mentions OTA is not
+        self.assertEqual(ws.classify_line("[OTA] panicked at ota_http.rs"), "panic")
+        self.assertEqual(ws.classify_line("[NOTIFY] posted (Ha, 1 unread) then Exception 'x'"), "panic")
+
+    def test_the_exemption_is_a_prefix_not_a_substring(self):
+        # a real crash line that merely carries echo text later on the line is still a crash
+        self.assertEqual(ws.classify_line("Exception 'x' mepc=0x2 after [NOTIFY] rejected (malformed: y)"), "panic")
+        self.assertEqual(ws.count_banners("ESP-ROM:esp32c6 then [OTA] announce rejected (bad build id: z)"), 1)
+
+    def test_main_does_not_score_an_echoed_crash_phrase(self):
+        script = [b"[NOTIFY] rejected (malformed: panicked Exception 'x' access fault)\n",
+                  b"[OTA] announce rejected (malformed: ESP-ROM:esp32c6)\n",
+                  b"ESP-ROM:esp32c6-20220919\n"]
+        code, text, _ = run_main(["/dev/x", "1"], script)
+        self.assertIn("trial 1/1: alive", text)
+        self.assertIn("CRASH RATE: 0/1 = 0%", text)
+
+    def test_main_still_scores_a_real_fault_after_an_echo_line(self):
+        script = [b"[NOTIFY] rejected (malformed: hello)\n", b"Exception 'Instruction access fault' mepc=0x2\n"]
+        code, text, _ = run_main(["/dev/x", "1"], script)
+        self.assertIn("trial 1/1: panic @", text)
+
+
 if __name__ == "__main__":
     unittest.main()
