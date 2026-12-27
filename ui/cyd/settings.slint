@@ -575,7 +575,7 @@ export component SettingsHub {
             x: Geom.content-x; y: 108px; width: Geom.content-w;
             horizontal-alignment: center;
             text: "Scanning\u{2026}";
-            color: Theme.soft; font-size: 22px; letter-spacing: 2px;
+            color: Theme.soft; font-size: Theme.t-value; letter-spacing: 2px;
         }
         Text {
             visible: !root.scanning && root.nets.length == 0;

@@ -29,7 +29,7 @@ component WledTile {
             y: (parent.height - self.height) / 2;
             text: root.label;
             color: root.accent;
-            font-size: 22px;
+            font-size: Theme.t-value;
             font-weight: 700;
             letter-spacing: 1px;
         }
@@ -69,7 +69,7 @@ export component WledRemote {
         Text {
             height: 26px;
             text: "PRESETS";
-            color: Theme.dim; font-size: 13px; letter-spacing: 3px;
+            color: Theme.dim; font-size: Theme.t-caption; letter-spacing: 3px;
         }
         HorizontalLayout {
             height: 74px;
@@ -98,7 +98,7 @@ export component WledRemote {
         y: 466px;
         text: root.status == "" ? "WiZmote \u{00b7} linked remote" : root.status;
         color: root.status == "" ? Theme.faint : Theme.accent;
-        font-size: 14px;
+        font-size: Theme.t-label;
         letter-spacing: 1px;
     }
 }
