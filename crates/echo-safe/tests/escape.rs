@@ -30,8 +30,8 @@ fn every_other_control_character_is_written_as_hex() {
 
 #[test]
 fn no_raw_control_character_survives_in_any_output() {
-    for c in 0u8..=0x7f {
-        let s = format!("x{}y", c as char);
+    for c in (0u32..=0x9f).chain([0x2028, 0x2029]) {
+        let s = format!("x{}y", char::from_u32(c).unwrap());
         let out = esc(&s);
         assert!(out.chars().all(|ch| !ch.is_control()), "byte {c:#04x} left a control character in {out:?}");
     }
@@ -51,6 +51,28 @@ fn printable_text_is_unchanged_including_space_and_unicode() {
     assert_eq!(esc("~"), "~", "0x7e is the last printable ASCII");
     assert_eq!(esc("café ☃ 日本"), "café ☃ 日本");
     assert_eq!(esc(""), "");
+}
+
+#[test]
+fn c1_controls_are_written_as_text() {
+    // U+0080..=U+009F: U+0085 (NEL) is a line break to some readers, U+009B is a CSI to some terminals
+    assert_eq!(esc("a\u{85}b"), "a\\u{85}b");
+    assert_eq!(esc("\u{9b}31m"), "\\u{9b}31m");
+    assert_eq!(esc("\u{80}"), "\\u{80}");
+    assert_eq!(esc("\u{9f}"), "\\u{9f}");
+}
+
+#[test]
+fn the_unicode_line_and_paragraph_separators_are_written_as_text() {
+    assert_eq!(esc("a\u{2028}b"), "a\\u{2028}b");
+    assert_eq!(esc("a\u{2029}b"), "a\\u{2029}b");
+}
+
+#[test]
+fn the_characters_next_to_the_c1_and_separator_ranges_are_unchanged() {
+    assert_eq!(esc("\u{a0}"), "\u{a0}", "U+00A0 no-break space");
+    assert_eq!(esc("\u{2027}\u{202a}"), "\u{2027}\u{202a}");
+    assert_eq!(esc("\u{7e}"), "~");
 }
 
 #[test]

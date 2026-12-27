@@ -292,6 +292,35 @@ class Echo(unittest.TestCase):
         self.assertIn("panic @", text)
         self.assertIn("(boots=1)", text)
 
+    def test_an_ota_get_url_echo_is_not_a_crash_or_a_boot(self):
+        # src/net/ota_http.rs prints the announced url (and url + ".manifest") raw: "[OTA] GET <url>"
+        for line in ("[OTA] GET http://h/ESP-ROM:esp32c6 (signed manifest)", "[OTA] GET http://h/ESP-ROM:esp32c6",
+                     "[OTA] GET http://h/\\nESP-ROM:esp32c6", "[OTA] GET http://h/panicked at x"):
+            self.assertIsNone(ws.classify_line(line), line)
+            self.assertEqual(ws.count_banners(line), 0, line)
+
+    def test_an_ota_get_url_with_a_banner_leaves_the_trial_alive_in_main(self):
+        script = [b"ESP-ROM:esp32c6-20220919\n", b"[OTA] GET http://h/ESP-ROM:esp32c6 (signed manifest)\n",
+                  b"[OTA] GET http://h/\\nESP-ROM:esp32c6\n"]
+        code, text, _ = run_main(["/dev/x", "1"], script)
+        self.assertIn("alive (boots=1)", text)
+
+    def test_ota_get_without_the_exact_prefix_still_scores(self):
+        self.assertEqual(ws.classify_line("[OTA] GETx http://h/ Exception 'x' mepc=0x2"), "panic")
+        self.assertEqual(ws.count_banners("[OTA] GE ESP-ROM:esp32c6"), 1)
+
+    def test_a_real_reboot_trial_reports_boots_2(self):
+        script = [b"ESP-ROM:esp32c6-20220919\n", b"[WIFI] up\n", b"ESP-ROM:esp32c6-20220919\n"]
+        code, text, _ = run_main(["/dev/x", "1"], script)
+        self.assertIn("reboot @", text)
+        self.assertIn("(boots=2)", text)
+
+    def test_two_real_banners_on_one_line_count_two(self):
+        self.assertEqual(ws.count_banners("ESP-ROM:esp32c6 ESP-ROM:esp32c6"), 2)
+        code, text, _ = run_main(["/dev/x", "1"], [b"ESP-ROM:esp32c6 ESP-ROM:esp32c6\n"])
+        self.assertIn("reboot @", text)
+        self.assertIn("(boots=2)", text)
+
     def test_the_real_summoned_line_is_not_a_crash_in_main(self):
         code, text, _ = run_main(["/dev/x", "1"], [b"[SCRY] 04a1b2c3 -> gatekeeper (summoned)\n"])
         self.assertIn("trial 1/1: alive", text)
