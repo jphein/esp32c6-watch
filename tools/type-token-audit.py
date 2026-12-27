@@ -75,9 +75,40 @@ SELFTEST_ROWS = [
 
 def selftest_rows():
     bad = [(ln, want, scan_line(ln), why) for ln, want, why in SELFTEST_ROWS if scan_line(ln) != want]
+    bad += [(ln, want, scan_spacing_line(ln), why) for ln, want, why in SPACING_ROWS if scan_spacing_line(ln) != want]
     for ln, want, got, why in bad:
         print(f"type-token-audit: selftest row failed ({why}): {ln!r} wanted {want} got {got}", file=sys.stderr)
     return not bad
+
+
+def scan_spacing_line(line):
+    """STUB (red first)."""
+    return []
+
+
+SPACING_ROWS = [
+    # (line, expected (property, N) literals found, why)
+    ("VBox { spacing: 8px; }", [("spacing", 8)], "plain"),
+    ("alignment: center; spacing: 8px;", [("spacing", 8)], "after another property on the line"),
+    ("spacing:8px;", [("spacing", 8)], "no space after the colon"),
+    ("Text { spacing: 8px }", [("spacing", 8)], "no semicolon before the closing brace"),
+    ("Text { letter-spacing: 4px; }", [], "letter-spacing is a different property (text tracking)"),
+    ("Text { letter-spacing: 8px; spacing: 4px; }", [("spacing", 4)], "letter-spacing first, then spacing"),
+    ("Text { my-spacing: 8px; }", [], "a hyphenated name that ends in spacing"),
+    ("Box { padding: 12px; }", [("padding", 12)], "padding"),
+    ("Box { padding-left: 16px; }", [("padding-left", 16)], "a padding side"),
+    ("Box { padding-right: 4px; padding-top: 8px; padding-bottom: 12px; }",
+     [("padding-right", 4), ("padding-top", 8), ("padding-bottom", 12)], "every padding side"),
+    ("Box { spacing: 0px; }", [("spacing", 0)], "zero is read (and has no token)"),
+    ("// spacing: 8px;", [], "a whole-line comment"),
+    ("Box { } // spacing: 8px;", [], "a trailing comment only"),
+    ("Box { spacing: 4px; } // spacing: 8px;", [("spacing", 4)], "a literal, then a comment naming another"),
+    ('Box { text: "a//b"; spacing: 8px; }', [("spacing", 8)], "// inside a string is not a comment"),
+    ("Box { spacing: Theme.sp2; }", [], "a token"),
+    ("Box { spacing: cond ? 4px : 8px; }", [], "a ternary is not a literal (documented: not scanned)"),
+    ("Box { spacing: 8px * 2; }", [], "an expression is not a literal"),
+    ("Box { spacing: 8px; padding: 12px; }", [("spacing", 8), ("padding", 12)], "two on one line"),
+]
 
 
 def audit(files, table):
