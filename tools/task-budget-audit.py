@@ -9,7 +9,8 @@ can do is stop the NEXT task being added without somebody looking at that measur
 raising TASK_BUDGET in this file, in the same diff, with the heap numbers in the PR.
 
 What it counts: every `#[embassy_executor::task]` or `#[embassy_executor::task(pool_size = N)]` in src/**/*.rs
-that is not inside a `//` comment (a pool of N counts N), whatever `#[cfg(..)]` gates it. That is an UPPER
+that is not inside a `//` comment or a string literal (text in a log string is not code, #142; a string that runs over
+several lines is not recognised, so its lines are read as code: the scan then reports more, never fewer) (a pool of N counts N), whatever `#[cfg(..)]` gates it. That is an UPPER
 bound on any one build, deliberately: no build here has every feature, and the budget is set to the sum.
 Fail closed (exit 2, with each line): a line that names the task attribute in a form the counter cannot read
 (an import of `task`, an alias on any code line (`task as t`, whatever import group it sits in), a leading `::`, a spaced path, `cfg_attr`, a cfg and the attribute on one line,
@@ -67,8 +68,52 @@ POOL_LITERAL = re.compile(r"^\s*pool_size\s*=\s*\d+\s*$")
 
 
 def code_part(line):
-    """The line up to its first `//` (a doc comment `///` included)."""
-    return line.split("//", 1)[0]
+    """The line's code: up to the first `//` that is not inside a string, string contents removed.
+
+    Text inside a string literal is not code (#142): a log line may say `embassy_executor::task` or `task as t`.
+    A string that does not end on the same line (a multi-line string) is NOT stripped, so what follows its
+    opening quote stays read as code: more lines reported, never fewer. A char literal is skipped so that `'"'`
+    does not open a string; a lifetime (`'a`) is left alone.
+    """
+    out = []
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if line.startswith("//", i):
+            break
+        if c == "'":
+            if i + 2 < n and line[i + 1] != "\\" and line[i + 2] == "'":
+                out.append(line[i : i + 3])
+                i += 3
+                continue
+            if i + 1 < n and line[i + 1] == "\\":
+                end = line.find("'", i + 3)
+                if end != -1:
+                    out.append(line[i : end + 1])
+                    i = end + 1
+                    continue
+        elif c == "r":  # also the r of br"..": no identifier is followed by a quote or by #"
+            j = i + 1
+            while j < n and line[j] == "#":
+                j += 1
+            if j < n and line[j] == '"':
+                close = '"' + "#" * (j - i - 1)
+                end = line.find(close, j + 1)
+                if end != -1:
+                    out.append(line[i : j + 1] + close)
+                    i = end + len(close)
+                    continue
+        elif c == '"':
+            k = i + 1
+            while k < n and line[k] != '"':
+                k += 2 if line[k] == "\\" else 1
+            if k < n:
+                out.append('""')
+                i = k + 1
+                continue
+        out.append(c)
+        i += 1
+    return "".join(out)
 
 
 # `task as <ident>` on any code line: an alias of the attribute inside a (multi-line, nested, renamed or
@@ -151,6 +196,22 @@ UNPARSED_ROWS = [
     ("the crate renamed by extern crate", "extern crate embassy_executor as ee;\nuse ee::{\n    task as t,\n};\n", 1),
     ("an alias on a line of its own, outside any use", "task as t,\n", 1),
     ("a longer identifier that ends in task is not an alias of it", "use other::{\n    subtask as t,\n};\n", 0),
+    # string literals are not code (#142): a log text may name the attribute or an alias
+    ("a log string that names the attribute", 'println!("[BOOT] embassy_executor::task started");\n', 0),
+    ("a log string that holds an alias", 'println!("imported task as t");\n', 0),
+    ("a log string that holds the attribute path with a leading ::", 'log::info!("#[::embassy_executor::task]");\n', 0),
+    ("a string with an escaped quote hides the text after it", 'println!("a \\" task as t");\n', 0),
+    ("a raw string", 'let s = r"task as t";\n', 0),
+    ("a raw string with hashes and a quote inside", 'let s = r#"a " task as t"#;\n', 0),
+    ("code after a string on the same line is still read", 'println!("x"); use embassy_executor::{task, Spawner};\n', 1),
+    ("a // inside a string does not start a comment", 'let u = "http://x"; use embassy_executor::{task, Spawner};\n', 1),
+    ("a quote char literal does not open a string", "let q = '\"'; use embassy_executor::{task, Spawner};\n", 1),
+    ("an escaped quote char literal does not open a string", "let q = '\\\"'; use embassy_executor::{task, Spawner};\n", 1),
+    ("an unterminated string keeps the rest as code (a multi-line string is a named limit)", 'foo("abc task as t,\n', 1),
+    ("a byte raw string with hashes and a quote inside", 'let s = br#"a " task as t"#;\n', 0),
+    ("a quote char literal does not hide the string after it", "let q = '\"'; println!(\"task as t\");\n", 0),
+    ("an escaped quote char literal does not hide the string after it", "let q = '\\\"'; println!(\"task as t\");\n", 0),
+    ("a lifetime is not a char literal", "fn f<'a>(x: &'a str) { use embassy_executor::{task, Spawner}; }\n", 1),
 ]
 
 
