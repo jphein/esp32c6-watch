@@ -24,20 +24,41 @@ const MILLION_A: [u8; 32] = [
     0xf1, 0x80, 0x9a, 0x48, 0xa4, 0x97, 0x20, 0x0e, 0x04, 0x6d, 0x39, 0xcc, 0xc7, 0x11, 0x2c, 0xd0,
 ];
 
-/// `MeshImageSink::finalize`'s loop and comparison, with a slice standing in for the flash read.
-/// Returns true when the digest MATCHES (the firmware returns false on `!=`).
-fn readback_matches(flash: &[u8], size: u32, sha256: &[u8; 32]) -> bool {
+/// `MeshImageSink::finalize`'s loop: the digest and the number of reads it took, or `None` when the loop
+/// stopped making progress. The firmware loop would spin forever on a read that returns 0 bytes; a test
+/// that hangs is no test (a mutant that reads one byte too few ran for over an hour before being killed),
+/// so the mirror counts reads and gives up one past the most a correct loop needs.
+fn readback(flash: &[u8], size: u32) -> Option<([u8; 32], u32)> {
+    readback_with(flash, size, |remaining| remaining.min(4096))
+}
+
+/// The loop with its per-read length as a parameter, so a test can drive the "no progress" case itself.
+fn readback_with(flash: &[u8], size: u32, step: impl Fn(usize) -> usize) -> Option<([u8; 32], u32)> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 4096];
     let mut done = 0u32;
+    let mut reads = 0u32;
+    let most = size.div_ceil(4096) + 1;
     while done < size {
-        let n = ((size - done) as usize).min(buf.len());
+        if reads >= most {
+            return None;
+        }
+        let n = step((size - done) as usize).min(buf.len());
         buf[..n].copy_from_slice(&flash[done as usize..done as usize + n]);
         hasher.update(&buf[..n]);
         done += n as u32;
+        reads += 1;
     }
-    let digest = hasher.finalize();
-    digest[..] == sha256[..]
+    let digest: [u8; 32] = hasher.finalize().into();
+    Some((digest, reads))
+}
+
+/// The loop and the comparison. True when the digest MATCHES (the firmware returns false on `!=`).
+fn readback_matches(flash: &[u8], size: u32, sha256: &[u8; 32]) -> bool {
+    match readback(flash, size) {
+        Some((digest, _)) => digest[..] == sha256[..],
+        None => false,
+    }
 }
 
 #[test]
@@ -82,4 +103,28 @@ fn the_library_wrapper_agrees_with_the_readback_loop() {
     assert_eq!(sha256(b"abc"), ABC);
     assert_eq!(sha256(TWO_BLOCK_MSG), TWO_BLOCK);
     assert_eq!(sha256(&vec![b'a'; 1_000_000]), MILLION_A);
+}
+
+#[test]
+fn the_loop_takes_exactly_one_read_per_4k_and_a_short_last_one() {
+    let flash = vec![b'a'; 1_000_000];
+    let (digest, reads) = readback(&flash, 1_000_000).expect("a correct loop finishes");
+    assert_eq!(digest, MILLION_A);
+    assert_eq!(reads, 245, "244 full reads and one of 576");
+    assert_eq!(readback(b"abc", 3).map(|(_, r)| r), Some(1));
+    assert_eq!(readback(&[], 0).map(|(_, r)| r), Some(0), "an empty image reads nothing");
+    assert_eq!(readback(&vec![0u8; 4096], 4096).map(|(_, r)| r), Some(1), "exactly one block is one read");
+}
+
+
+#[test]
+fn a_loop_whose_read_returns_nothing_is_reported_and_does_not_spin() {
+    // the bound's own control, through the real loop: a step of 0 never advances
+    assert_eq!(readback_with(b"abc", 3, |_| 0), None);
+    assert_eq!(readback_with(&vec![b'a'; 10_000], 10_000, |_| 0), None);
+    // one byte short on the last read only (the shape of the old hang) is also caught
+    let flash = vec![b'a'; 4097];
+    assert_eq!(readback_with(&flash, 4097, |r| if r <= 4096 { r - 1 } else { 4096 }), None);
+    // and a correct step through the same function is not
+    assert!(readback_with(&flash, 4097, |r| r.min(4096)).is_some());
 }
