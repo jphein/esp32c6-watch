@@ -148,18 +148,18 @@ pub fn handle_announce(payload: &[u8]) {
     }
     let mut parts = text.split('|');
     let (Some("OTA"), Some(build_str)) = (parts.next(), parts.next()) else {
-        println!("[OTA] announce rejected (malformed: {text})");
+        println!("[OTA] announce rejected (malformed: {})", echo_safe::Escaped(text));
         return;
     };
     let Ok(build) = build_str.parse::<u64>() else {
-        println!("[OTA] announce rejected (bad build id: {build_str})");
+        println!("[OTA] announce rejected (bad build id: {})", echo_safe::Escaped(build_str));
         return;
     };
     let url = match parts.next() {
         None | Some("") => None, // no override — use the baked URL
         Some(u) => {
             if !u.starts_with("http://") {
-                println!("[OTA] announce rejected (url not http://): {u}");
+                println!("[OTA] announce rejected (url not http://): {}", echo_safe::Escaped(u));
                 return;
             }
             let mut owned: String<ANNOUNCE_URL_CAP> = String::new();

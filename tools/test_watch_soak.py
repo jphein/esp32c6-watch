@@ -275,6 +275,18 @@ class Echo(unittest.TestCase):
         # the uid is one token (hex); a space in it means this is not the line the firmware prints
         self.assertEqual(ws.classify_line("[SCRY] 04a1 b2c3 -> panicked (summoned)"), "panic")
 
+    def test_boots_in_the_trial_line_does_not_count_an_echoed_banner(self):
+        script = [b"[NOTIFY] rejected (malformed: ESP-ROM:esp32c6 ESP-ROM:esp32c6)\n", b"ESP-ROM:esp32c6-20220919\n", b"[WIFI] up\n"]
+        code, text, _ = run_main(["/dev/x", "1"], script)
+        self.assertIn("(boots=1)", text)
+        self.assertIn("trial 1/1: alive", text)
+
+    def test_boots_counts_each_real_banner_on_a_trial_that_ended_in_a_crash(self):
+        script = [b"ESP-ROM:esp32c6-20220919\n", b"[WIFI] up\n", b"thread 'main' panicked at x\n"]
+        code, text, _ = run_main(["/dev/x", "1"], script)
+        self.assertIn("panic @", text)
+        self.assertIn("(boots=1)", text)
+
     def test_the_real_summoned_line_is_not_a_crash_in_main(self):
         code, text, _ = run_main(["/dev/x", "1"], [b"[SCRY] 04a1b2c3 -> gatekeeper (summoned)\n"])
         self.assertIn("trial 1/1: alive", text)

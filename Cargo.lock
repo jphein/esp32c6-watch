@@ -1311,6 +1311,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "echo-safe"
+version = "0.1.0"
+
+[[package]]
 name = "ed25519"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2216,6 +2220,7 @@ dependencies = [
  "cast-core",
  "climate-model",
  "critical-section",
+ "echo-safe",
  "embassy-executor",
  "embassy-futures",
  "embassy-net",
