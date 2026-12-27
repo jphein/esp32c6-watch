@@ -1,0 +1,85 @@
+//! The readback digest, in the call shape the leaf uses (src/net/ota_mesh.rs, `MeshImageSink::finalize`):
+//! re-read the written image 4096 bytes at a time into one buffer, `Sha256::new()` / `update` /
+//! `finalize()`, then compare `digest[..]` with the manifest's `sha256[..]`. The firmware function cannot
+//! run on a host (flash, esp-hal), so these rows run the same sha2 calls over the public FIPS 180-4
+//! vectors; they pin that the sha2 the workspace builds against (0.11 here) gives the right digest for
+//! one block, two blocks and a million-byte stream in 4 KB reads, and that a one-byte change anywhere
+//! (image or expected digest) is a mismatch. Public test data only.
+use ota_proto::sha256;
+use sha2::{Digest, Sha256};
+
+const ABC: [u8; 32] = [
+    0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+    0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
+];
+// FIPS 180-4 appendix B.2: the 448-bit (56-byte), two-block message.
+const TWO_BLOCK_MSG: &[u8] = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+const TWO_BLOCK: [u8; 32] = [
+    0x24, 0x8d, 0x6a, 0x61, 0xd2, 0x06, 0x38, 0xb8, 0xe5, 0xc0, 0x26, 0x93, 0x0c, 0x3e, 0x60, 0x39,
+    0xa3, 0x3c, 0xe4, 0x59, 0x64, 0xff, 0x21, 0x67, 0xf6, 0xec, 0xed, 0xd4, 0x19, 0xdb, 0x06, 0xc1,
+];
+// FIPS 180-4 appendix B.3: one million 'a'.
+const MILLION_A: [u8; 32] = [
+    0xcd, 0xc7, 0x6e, 0x5c, 0x99, 0x14, 0xfb, 0x92, 0x81, 0xa1, 0xc7, 0xe2, 0x84, 0xd7, 0x3e, 0x67,
+    0xf1, 0x80, 0x9a, 0x48, 0xa4, 0x97, 0x20, 0x0e, 0x04, 0x6d, 0x39, 0xcc, 0xc7, 0x11, 0x2c, 0xd0,
+];
+
+/// `MeshImageSink::finalize`'s loop and comparison, with a slice standing in for the flash read.
+/// Returns true when the digest MATCHES (the firmware returns false on `!=`).
+fn readback_matches(flash: &[u8], size: u32, sha256: &[u8; 32]) -> bool {
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 4096];
+    let mut done = 0u32;
+    while done < size {
+        let n = ((size - done) as usize).min(buf.len());
+        buf[..n].copy_from_slice(&flash[done as usize..done as usize + n]);
+        hasher.update(&buf[..n]);
+        done += n as u32;
+    }
+    let digest = hasher.finalize();
+    digest[..] == sha256[..]
+}
+
+#[test]
+fn readback_digest_matches_the_fips_abc_vector() {
+    assert!(readback_matches(b"abc", 3, &ABC));
+}
+
+#[test]
+fn readback_digest_matches_the_fips_two_block_vector() {
+    assert!(readback_matches(TWO_BLOCK_MSG, TWO_BLOCK_MSG.len() as u32, &TWO_BLOCK));
+}
+
+#[test]
+fn readback_digest_matches_the_fips_million_a_vector_in_4k_reads() {
+    let flash = vec![b'a'; 1_000_000];
+    // 244 full 4096-byte reads and one of 576: the loop's last, short read is the case worth having.
+    assert_eq!(1_000_000 % 4096, 576);
+    assert!(readback_matches(&flash, 1_000_000, &MILLION_A));
+}
+
+#[test]
+fn readback_hashes_only_size_bytes_even_when_the_slot_holds_more() {
+    // the slot is bigger than the image: bytes past `size` (old data) must not enter the digest
+    let mut flash = b"abc".to_vec();
+    flash.extend_from_slice(&[0xee; 5000]);
+    assert!(readback_matches(&flash, 3, &ABC));
+}
+
+#[test]
+fn one_wrong_byte_in_the_image_or_the_expected_digest_is_a_mismatch() {
+    assert!(!readback_matches(b"abd", 3, &ABC), "image changed");
+    let mut wrong = ABC;
+    wrong[31] ^= 1;
+    assert!(!readback_matches(b"abc", 3, &wrong), "expected digest changed");
+    let mut late = vec![b'a'; 1_000_000];
+    late[999_999] = b'b';
+    assert!(!readback_matches(&late, 1_000_000, &MILLION_A), "last byte of a long image changed");
+}
+
+#[test]
+fn the_library_wrapper_agrees_with_the_readback_loop() {
+    assert_eq!(sha256(b"abc"), ABC);
+    assert_eq!(sha256(TWO_BLOCK_MSG), TWO_BLOCK);
+    assert_eq!(sha256(&vec![b'a'; 1_000_000]), MILLION_A);
+}
