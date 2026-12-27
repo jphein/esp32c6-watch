@@ -178,7 +178,7 @@ export component Seg inherits Rectangle {
         vertical-alignment: center;
         text: root.label;
         color: root.active ? Theme.on-accent : Theme.soft;
-        font-size: 13px;
+        font-size: Theme.t-caption;
         font-weight: 600;
         letter-spacing: 1px;
     }
@@ -261,7 +261,7 @@ export component RadioDot {
             text: root.label;
             color: ib.pressed ? Theme.accent
                 : (root.active ? Theme.soft : Theme.faint);
-            font-size: 13px;
+            font-size: Theme.t-caption;
             letter-spacing: 1px;
         }
     }

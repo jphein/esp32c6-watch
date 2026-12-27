@@ -333,7 +333,7 @@ export component SettingsHub {
                     x: (parent.width - self.width) / 2;
                     y: 44px;
                     text: "+\{root.gain-db} dB";
-                    color: Theme.ink; font-size: 22px; font-weight: 700;
+                    color: Theme.ink; font-size: Theme.t-value; font-weight: 700;
                 }
                 Stepper {
                     x: parent.width - 74px; y: 34px; width: 56px; height: 48px;
@@ -572,7 +572,7 @@ export component SettingsHub {
             x: (parent.width - self.width) / 2;
             y: 220px;
             text: "Scanning\u{2026}";
-            color: Theme.soft; font-size: 22px; letter-spacing: 2px;
+            color: Theme.soft; font-size: Theme.t-value; letter-spacing: 2px;
         }
         if !root.scanning && root.nets.length == 0: Text {
             x: (parent.width - self.width) / 2;

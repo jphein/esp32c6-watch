@@ -208,6 +208,15 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
   done
   info "total: $TOTAL host tests"
 
+  # #28: a font-size literal that equals a type-scale token uses the token (text scan, no build).
+  note "type tokens (#28)"
+  if audit=$(python3 tools/type-token-audit.py 2>&1); then
+    pass "${audit##*$'\n'}"
+  else
+    fail "font-size literals that equal a type token: $(grep -c '^UNTOKENED' <<<"$audit") (tools/type-token-audit.py)"
+    grep -E '^UNTOKENED' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
+
   # #92: every non-pin board constant has a real reader (pins are documentation
   # of record by design; see src/board/mod.rs). Text scan, no build: cheap.
   note "board constants (#92)"
