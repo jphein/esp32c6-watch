@@ -21,7 +21,7 @@ release heading.*
 
 - **`watchctl soak <sigil> [-n trials] [-s seconds]`** — the boot-stability probe is now a
   first-class subcommand (defaults 6 boots × 12 s), resolving the watch by sigil instead of
-  needing a raw `/dev/ttyACM*`. Verified 0 % on `eldritch-lantern` (#63).
+  needing a raw `/dev/ttyACM*`. Verified 0 % on a fleet watch (#63).
 - **`ui_test.py hotpaths` fixed for the paged launcher** (#63): the suite still carried a
   continuous-scroll step from before v0.8.0 and aborted on it. It now flips one section page
   per swipe (AUDIO → GAMES → SYSTEM and back) and gates at a 250 ms bar, since a page flip is
@@ -112,7 +112,7 @@ release heading.*
   off. The receiver wakes AOD/dim to bright, blooms a full-screen accent-ring pulse
   carrying the sender's sigil, and plays a ~300 ms rising E5→B5 two-tone chime; with the
   panel fully off or a game holding the framebuffer it gets the chime plus a shade card.
-- `mythic-throne` took this release **over the air, zero-touch** — the first such
+- a fleet watch took this release **over the air, zero-touch** — the first such
   self-update since the v0.10.1 flash-safety fix, and the payoff for #53's net_task,
   #55's slot guard and #57's roaming landing together. (The genuine first was v0.8.4:
   pre-#50, otadata still resolved correctly and zero-touch worked — #55 only turned
@@ -124,7 +124,7 @@ release heading.*
 **The safety release.**
 
 - **CRITICAL fix: OTA could download into the RUNNING slot and brick the watch**
-  (#55, the eldritch-lantern boot-loop). Slot selection trusted otadata
+  (#55, a fleet watch boot-loop). Slot selection trusted otadata
   (`Ota::current_app_partition`) — a boot *request*, not a boot *fact*. Stale
   otadata (left saying "ota_1, Valid" from the pre-#50 4MB layout, which cable
   flashes never rewrite) made "the other slot" resolve to the very partition
@@ -172,7 +172,7 @@ release heading.*
   `AuthenticationExpired` → 0.
 - **The two-day WiFi outage is resolved — and it was never one thing.** A USB3 hub
   jamming 2.4 GHz (unplugged), esp-radio's fast-scan grabbing a far BSSID (#57 above),
-  and a loose antenna on `mythic-throne` (reseated). The jamming half had no firmware
+  and a loose antenna on a fleet watch (reseated). The jamming half had no firmware
   cause; that fix was physical.
 
 ## [0.10.0] — 2026-07-26
@@ -224,7 +224,7 @@ release heading.*
   `wifi_on_request` is raised. A correctness fix that stands on its own.
   > **Corrected in v0.10.1:** this entry originally credited the pin with the
   > `AuthenticationExpired`-at-good-RSSI failures and single-network scans seen on
-  > `mythic-throne`. That diagnosis was wrong. Those came from esp-radio's fast-scan
+  > a fleet watch. That diagnosis was wrong. Those came from esp-radio's fast-scan
   > associating with a distant BSSID (#57), a USB3 hub jamming 2.4 GHz, and a loose
   > antenna — see [0.10.1]. The pin change was real, but it never explained the outage.
 - The `[MESH] up as node id042` log was a hardcoded string — the mesh had been
@@ -307,8 +307,7 @@ release heading.*
   live in `mic-dsp` (host-unit-tested); debug console gains `beep`.
 - **Stable BLE address** (#47): the advertised address is now a static-random
   address derived from the efuse MAC (top two bits forced per the BLE spec —
-  `eldritch-lantern` → `D8:A3:16:A7:2F:E4`, `mythic-throne` →
-  `D8:A3:16:A5:A7:F8`), replacing a *hardcoded fleet-shared* constant that made
+  the first byte of the efuse MAC OR 0xC0), replacing a *hardcoded fleet-shared* constant that made
   both watches advertise the same MAC. HA/Bermuda room-tracking registrations
   now survive reboots and OTAs.
 - **BLE toggle persists** (#46, BLE bit shipped early): config record v4 adds a
@@ -320,8 +319,8 @@ release heading.*
 ## [0.8.4] — 2026-07-24
 
 - **Per-device sigil identity** (#34) derived from the efuse MAC via smol's pinned
-  `no_std` sigil corpus (`crates/sigil-id`): this fleet is **eldritch-lantern**
-  (node 122) and **mythic-throne** (node 236). MAC-derived mesh node ids retire the
+  `no_std` sigil corpus (`crates/sigil-id`): each watch is named
+  and numbered from its MAC. MAC-derived mesh node ids retire the
   shared node-42 default; per-device MQTT client ids end session-takeover evictions;
   per-watch OTA topics (`watch/<sigil>/ota`, `tools/ota_push.sh --target <sigil>`);
   the BLE advertisement carries the sigil. First release delivered fully zero-touch

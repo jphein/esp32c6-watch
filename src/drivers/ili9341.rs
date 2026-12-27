@@ -1,4 +1,4 @@
-//! ILI9341V panel driver — the ES3C28P (ESP32-S3 CYD, eldritch-insignia).
+//! ILI9341V panel driver — the ES3C28P (ESP32-S3 CYD, the S3 board).
 //!
 //! Skeleton and discipline from morpheus's glass-proven `st7789.rs`
 //! (feat/cyd-c5-gating): same [`SharedSpiBus`] underneath, same DCS command

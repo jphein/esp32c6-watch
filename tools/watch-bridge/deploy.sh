@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Deploy watch_bridge.py to the LAN bridge host.
 #
-# TARGET: the watch-bridge VM on ubox0 (jp@192.0.2.164, OpenRC) since 2026-10-07. The watch still dials
-# 192.0.2.11:8090 (ubox0's VLAN-11 leg); ubox0 proxies it to the VM (~/Projects/ubox0/vms/watch-bridge/).
+# TARGET: the watch-bridge VM on the proxy host ($HA_HOST, OpenRC) since 2026-10-07. The watch still dials
+# 192.0.2.11:8090 (the proxy host's the roam network leg); the proxy host proxies it to the VM (~/Projects/the proxy host/vms/watch-bridge/).
 # That address is hardcoded in the firmware as `voice_stt::default_bridge_ip()`
 # and reused by `voice_tts`, so it is not a preference — change one and you must
 # change the other.
@@ -18,12 +18,13 @@
 # plain-HTTP only, no TLS) talks to this bridge instead of to Azure.
 #
 # Usage:
-#   ./deploy.sh              # deploy + restart + health-check on ubox0
-#   ./deploy.sh --host NAME  # another host (e.g. familiar, for a staging run)
+#   ./deploy.sh              # deploy + restart + health-check on the proxy host
+#   ./deploy.sh --host NAME  # another host (e.g. a staging host)
 #   ./deploy.sh --dry-run    # diff what WOULD change; touch nothing
 set -euo pipefail
 
-HOST=jp@192.0.2.164
+. "$(dirname "${BASH_SOURCE[0]}")/../hosts-env.sh"
+HOST="${BRIDGE_HOST:-}"      # user@host, from BRIDGE_HOST or --host
 DEST_DIR='$HOME/Projects/speech-to-cli'      # expanded remotely, not here
 SERVICE=watch-bridge
 PORT=8090
@@ -38,6 +39,7 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown arg: $1" >&2; exit 22 ;;
   esac
 done
+[ -n "$HOST" ] || { echo "deploy.sh: set BRIDGE_HOST (tools/hosts.example.env) or pass --host user@host" >&2; exit 22; }
 
 [[ -f "$SRC" ]] || { echo "missing $SRC" >&2; exit 1; }
 python3 -m py_compile "$SRC" || { echo "refusing to deploy: syntax error" >&2; exit 1; }

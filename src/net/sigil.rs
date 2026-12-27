@@ -6,12 +6,11 @@
 //! - seed = the MAC's low 4 bytes big-endian (smol research B2 convention;
 //!   the 3-byte OUI is fleet-constant, no entropy),
 //! - name = realm-sigil fantasy-realm `(adjective, noun)` for that seed,
-//!   lowercased to a topic-safe sigil ("eldritch-lantern"),
+//!   lowercased to a topic-safe sigil ("arcane-aegis"),
 //! - node id = XOR fold of the same 4 bytes (0/255 remapped).
 //!
-//! Fleet, from the two efuse base MACs:
-//! - `98:A3:16:A7:2F:E4` → `eldritch-lantern`, node id 122
-//! - `98:A3:16:A5:A7:F8` → `mythic-throne`,    node id 236
+//! The fleet's own ids and sigils are not in the source: the id-to-sigil table comes from the `FLEET_NODES`
+//! build variable (`crates/sigil-id`).
 //!
 //! The identity is computed ONCE (LazyLock over a plain efuse register read)
 //! and lives in a `static`, so the MQTT paths and the BLE advertiser borrow
@@ -73,7 +72,7 @@ const OTA_TOPIC_CAP: usize = 32;
 pub struct SigilIdentity {
     /// The factory base MAC (efuse), for logs/debug.
     pub mac: [u8; 6],
-    /// Lowercase hyphenated sigil, e.g. "eldritch-lantern".
+    /// Lowercase hyphenated sigil, e.g. "arcane-aegis".
     pub sigil: sigil_id::Sigil,
     /// MAC-derived mesh node id. Only *used* when the config id is the
     /// never-explicitly-chosen 42 default (the "unset" sentinel) — an

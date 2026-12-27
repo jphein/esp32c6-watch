@@ -1,0 +1,4 @@
+{
+  "_comment": "Copy to tools/fleet.local.json (gitignored). sigil -> efuse MAC, which is also the USB serial.",
+  "arcane-aegis": "00:00:5E:00:53:01"
+}

@@ -1,7 +1,7 @@
 //! Roamer guard (#108, the follow-up to #89): two ways the watch could sit on an AP forever while unusable.
 //!
 //! #89's root cause (2026-08-25): one BSSID of the roaming SSID L2-isolated the watch. It associated, it
-//! got a lease, `WifiPhase::ready()` said Up, and every TCP connect failed; ARP to the watch from katana
+//! got a lease, `WifiPhase::ready()` said Up, and every TCP connect failed; ARP to the watch from the workstation
 //! failed while other wireless hosts answered. Nothing in the roamer saw a problem, so it never left.
 //!
 //! - **Lease deadline**: associated with no DHCP lease for [`LEASE_TIMEOUT_MS`] is a failed attempt

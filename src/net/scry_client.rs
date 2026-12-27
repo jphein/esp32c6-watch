@@ -3,13 +3,13 @@
 //!
 //! Contract (measured live by the labels spike, first paint 2026-09-01):
 //! - Base: plain HTTP, dotted-quad only (the watch stack has no DNS) — baked
-//!   via `SCRY_HOST` ("ip:port", default the ubox0 admin leg). The station
-//!   joins the ADMIN network: ubox0 has no VLAN8 leg and iot is firewalled
+//!   via `SCRY_HOST` ("ip:port", default the proxy host admin leg). The station
+//!   joins the ADMIN network: the proxy host has no lab-network leg and iot is firewalled
 //!   away from it (labels, measured — not assumed).
 //! - Auth: every route takes `?k=<token>`, token = HMAC(secret,"station-<id>")
-//!   [:12], baked via `SCRY_TOKEN` (the secret itself never leaves katana).
+//!   [:12], baked via `SCRY_TOKEN` (the secret itself never leaves the workstation).
 //! - `POST /tap/<UID>` resolves the uid→host binding server-side, fires the
-//!   HA summon webhook + chronicle note, answers `{"host":"gatekeeper"}` or
+//!   HA summon webhook + chronicle note, answers `{"host":"routerhost"}` or
 //!   `{"host":null,...}` for an unbound sigil.
 //! - `GET /screen/<host>` / `GET /screen-unbound/<UID>`: exactly 153,600 B of
 //!   RGB565 **big-endian**, row-major, top-left, 320×240 landscape as mounted
@@ -25,7 +25,7 @@ use embassy_net::{tcp::TcpSocket, Stack};
 use embassy_time::{with_timeout, Duration};
 use esp_println::println;
 
-/// Station API endpoint, "ip:port". ubox0's ADMIN leg — see the module doc.
+/// Station API endpoint, "ip:port". The proxy host's ADMIN leg — see the module doc.
 pub const HOST: &str = match option_env!("SCRY_HOST") {
     Some(h) => h,
     None => "192.0.2.10:7787",

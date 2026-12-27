@@ -1,5 +1,5 @@
 //! Board constants — **ES3C28P** ("Hosyond 2.8in ESP32-S3 Touchscreen"),
-//! smol fleet node 162, sigil **eldritch-insignia** (id ALLOCATED; MAC fold 150).
+//! smol fleet node 162, sigil **the S3 board** (id ALLOCATED; MAC fold 150).
 //!
 //! ⚠️ **SINGLE SOURCE**: every hardware fact here is LIFTED from
 //! `smol:targets/s3-cyd/board-staging/board_es3c28p.rs`, which carries the full
@@ -9,7 +9,7 @@
 //! only the subset the watch's board contract (src/drivers/panel.rs) consumes,
 //! each with its citation line. Values re-checked against staging 2026-08-25.
 //!
-//! ⛔ FLASHING: the physical unit (serial 14:C1:9F:D1:C8:10) is owned by the
+//! ⛔ FLASHING: the physical unit is owned by the
 //! s3-cyd session — its bus carries a sealed same-model board differing in two
 //! octets. All flashing routes through their serial-pinned guard or their GO.
 //!

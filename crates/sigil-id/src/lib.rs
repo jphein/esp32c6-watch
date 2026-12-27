@@ -15,7 +15,7 @@
 //!
 //! On top of the verbatim core, this crate adds the MAC-seed path (issue #34,
 //! smol research B2): [`seed_from_mac`], [`node_id_from_mac`] and the
-//! lowercase topic-safe [`Sigil`] string ("eldritch-lantern"). All heap-free,
+//! lowercase topic-safe [`Sigil`] string ("arcane-aegis"). All heap-free,
 //! zero-alloc, host-testable (`cargo test -p sigil-id`).
 
 #![cfg_attr(not(test), no_std)]
@@ -47,7 +47,7 @@ pub static FANTASY: Realm = Realm {
 ///
 /// Two namespaces, deliberately kept apart (realm-sigil's own rule): [`FANTASY`]
 /// names a *device* — an identity that outlives every flash — while `forge`
-/// names a *build* — provenance. "eldritch-lantern is running Bellowed Kiln"
+/// names a *build* — provenance. "arcane-aegis is running Bellowed Kiln"
 /// only reads unambiguously because the two words can never be confused for
 /// each other's kind. They overlap on exactly one word (`forge`, an adjective
 /// in one and a noun in the other), which cannot produce a colliding full name.
@@ -156,7 +156,7 @@ pub fn name_for_id(id: u8) -> (&'static str, &'static str) {
 // --- MAC-seed extensions (issue #34; smol research B2) -----------------------
 
 /// Zero-config seed from the factory MAC's low 32 bits — smol research B2,
-/// verbatim. The 3-byte OUI (`98:A3:16` across this fleet) is constant and
+/// verbatim. The 3-byte OUI (fleet-constant) is constant and
 /// carries no entropy, so it is skipped. On-device the MAC comes from
 /// `esp_hal::efuse::base_mac_address()` (esp-hal 1.1, `unstable` feature).
 #[inline]
@@ -212,7 +212,7 @@ const fn remap_node_id(b: u8) -> u8 {
 /// verified by the `all_sigils_fit_and_are_topic_safe` host test.
 pub const SIGIL_MAX: usize = 20;
 
-/// A lowercase hyphenated sigil string ("eldritch-lantern") in a fixed
+/// A lowercase hyphenated sigil string ("arcane-aegis") in a fixed
 /// buffer — zero-alloc, `Copy`, safe to embed in a `static`. Topic-safe by
 /// construction (ASCII lowercase + `-`; no MQTT wildcards or separators).
 #[derive(Clone, Copy)]
@@ -237,7 +237,7 @@ impl core::fmt::Display for Sigil {
     }
 }
 
-/// Format a seed's name as a lowercase sigil ("eldritch-lantern"). Bounded
+/// Format a seed's name as a lowercase sigil ("arcane-aegis"). Bounded
 /// writes (a corpus word that ever outgrew [`SIGIL_MAX`] would truncate, not
 /// panic — and the host test would catch it first).
 pub fn sigil_for_seed(seed: u32) -> Sigil {
@@ -262,44 +262,45 @@ pub fn sigil_for_mac(mac: [u8; 6]) -> Sigil {
 
 // --- Known-fleet node-id → sigil (issue #35, watch-to-watch ping) ------------
 
-/// The known watch fleet: `(node id, sigil)`, both derived from the efuse base
-/// MAC (id = [`node_id_from_mac`], sigil = [`sigil_for_mac`]). A hand-kept
-/// table is required because the id is a lossy XOR *fold* of the MAC — it
-/// cannot be inverted back to a seed, so id-only frames (PING/PINGACK) need
-/// this lookup to greet a peer by its TRUE per-device sigil (#34), not the
-/// unrelated id-seeded roster name. Parity with the derivation is host-tested
-/// (`fleet_node_sigils`), so a row can never silently drift from its MAC.
-pub const FLEET_NODES: &[(u8, &str)] = &[
-    (122, "eldritch-lantern"), // 98:A3:16:A7:2F:E4 (id DERIVED from MAC)
-    (236, "mythic-throne"),    // 98:A3:16:A5:A7:F8 (id DERIVED from MAC)
-    // NM-CYD-C5 (smol convergence target). ⚠️ id 176 is smol's ALLOCATION,
-    // provisioned via the config-id override (config id != 42 beats the fold) —
-    // the MAC fold derives 121, and both facts are host-tested below so neither
-    // can silently drift. The SIGIL is still MAC-derived like every device.
-    (176, "arcane-beacon"),    // 3C:DC:75:99:8D:18 (id ALLOCATED, not derived)
-    // ESP32-S3 CYD (emberburrito's board, smol target). Same allocated-id
-    // contract as the C5: smol allocated 162, the fold derives 150, sigil is
-    // MAC-derived. Both host-tested below.
-    (162, "eldritch-insignia"), // 14:C1:9F:D1:C8:10 (id ALLOCATED, not derived)
-];
+/// The build-time fleet table, `"id=sigil,id=sigil"` (from the gitignored build config `[env]`, variable
+/// `FLEET_NODES`; unset means an empty table). The id is a lossy XOR fold of the efuse MAC (or an allocated id),
+/// so it cannot be inverted to a seed: id-only frames (PING/PINGACK) need this lookup to greet a peer by its
+/// TRUE per-device sigil. No device is named in the source.
+pub const FLEET_ENV: &str = match option_env!("FLEET_NODES") {
+    Some(s) => s,
+    None => "",
+};
 
-/// The known fleet's sigil for a mesh node id ([`FLEET_NODES`]); `None` for
+/// Look `id` up in a `"id=sigil,id=sigil"` table. Entries that do not parse (no `=`, an id outside 0..=255, an
+/// empty sigil) are skipped; the first entry for an id wins.
+pub fn lookup_node(table: &'static str, id: u8) -> Option<&'static str> {
+    for entry in table.split(',') {
+        let Some((n, sigil)) = entry.split_once('=') else { continue };
+        let (n, sigil) = (n.trim(), sigil.trim());
+        if sigil.is_empty() {
+            continue;
+        }
+        if n.parse::<u8>() == Ok(id) {
+            return Some(sigil);
+        }
+    }
+    None
+}
+
+/// The known fleet's sigil for a mesh node id ([`FLEET_ENV`]); `None` for
 /// ids outside the fleet (callers fall back to the frame's source MAC via
 /// [`sigil_for_mac`], or to the id-seeded roster name).
 pub fn sigil_for_node(id: u8) -> Option<&'static str> {
-    FLEET_NODES
-        .iter()
-        .find(|(n, _)| *n == id)
-        .map(|(_, sigil)| *sigil)
+    lookup_node(FLEET_ENV, id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Fleet efuse MACs (base MAC, `esp_hal::efuse::base_mac_address()`).
-    const WATCH_A: [u8; 6] = [0x98, 0xA3, 0x16, 0xA7, 0x2F, 0xE4];
-    const WATCH_B: [u8; 6] = [0x98, 0xA3, 0x16, 0xA5, 0xA7, 0xF8];
+    /// Synthetic efuse base MACs in the RFC 7042 documentation range (`esp_hal::efuse::base_mac_address()` shape).
+    const WATCH_A: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
+    const WATCH_B: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x02];
 
     /// Cross-language parity for the BUILD namespace: these pairs come from
     /// realm-sigil's own generator over `words/realms.json` forge, so a drift in
@@ -362,22 +363,54 @@ mod tests {
         assert_eq!(name_for_id(42), ("Celestial", "Herald"));
     }
 
-    /// The two fleet watches: seeds, names, sigils, node ids — and separation.
+    /// Two synthetic watches: seeds, ids and sigils follow the documented derivation, and they stay separate.
     #[test]
-    fn fleet_macs() {
-        assert_eq!(seed_from_mac(WATCH_A), 0x16A7_2FE4);
-        assert_eq!(seed_from_mac(WATCH_B), 0x16A5_A7F8);
-        assert_eq!(name_for_mac(WATCH_A), ("Eldritch", "Lantern"));
-        assert_eq!(name_for_mac(WATCH_B), ("Mythic", "Throne"));
-        assert_eq!(sigil_for_mac(WATCH_A).as_str(), "eldritch-lantern");
-        assert_eq!(sigil_for_mac(WATCH_B).as_str(), "mythic-throne");
-        assert_eq!(node_id_from_mac(WATCH_A), 122);
-        assert_eq!(node_id_from_mac(WATCH_B), 236);
+    fn synthetic_macs() {
+        // seed = the low four bytes big-endian; id = their XOR fold
+        assert_eq!(seed_from_mac(WATCH_A), 0x5E00_5301);
+        assert_eq!(seed_from_mac(WATCH_B), 0x5E00_5302);
+        assert_eq!(node_id_from_mac(WATCH_A), 0x5E ^ 0x00 ^ 0x53 ^ 0x01);
+        assert_eq!(node_id_from_mac(WATCH_B), 0x5E ^ 0x00 ^ 0x53 ^ 0x02);
+        assert_eq!(sigil_for_mac(WATCH_A).as_str(), sigil_for_seed(0x5E00_5301).as_str());
+        assert_eq!(sigil_for_mac(WATCH_B).as_str(), sigil_for_seed(0x5E00_5302).as_str());
         // De-collision guarantees: distinct, and neither lands back on the
         // config "unset" sentinel (42) or the remapped reserveds (0/255).
         assert_ne!(node_id_from_mac(WATCH_A), node_id_from_mac(WATCH_B));
+        assert_ne!(sigil_for_mac(WATCH_A).as_str(), sigil_for_mac(WATCH_B).as_str());
         for mac in [WATCH_A, WATCH_B] {
             assert!(![0, 42, 255].contains(&node_id_from_mac(mac)));
+        }
+    }
+
+    /// The build-time table: parse rules and the lookup contract.
+    #[test]
+    fn fleet_table_lookup() {
+        let t = "122=alpha-one, 236=beta-two,176=gamma-three";
+        assert_eq!(lookup_node(t, 122), Some("alpha-one"));
+        assert_eq!(lookup_node(t, 236), Some("beta-two"), "white space around an entry is ignored");
+        assert_eq!(lookup_node(t, 176), Some("gamma-three"));
+        assert_eq!(lookup_node(t, 121), None, "an id outside the table is None");
+        assert_eq!(lookup_node(t, 42), None);
+        assert_eq!(lookup_node("", 1), None, "an empty table has nobody");
+        assert_eq!(lookup_node("7=one,7=two", 7), Some("one"), "the first entry for an id wins");
+        // entries that do not parse are skipped, the good ones around them still count
+        let bad = "junk,300=toobig,-1=neg,x=y,9=,=nope,10=ok, ,11=fine";
+        assert_eq!(lookup_node(bad, 10), Some("ok"));
+        assert_eq!(lookup_node(bad, 11), Some("fine"));
+        assert_eq!(lookup_node(bad, 9), None, "an empty sigil is no sigil");
+        assert_eq!(lookup_node(bad, 255), None);
+        assert_eq!(lookup_node("255=edge,0=zero", 255), Some("edge"));
+        assert_eq!(lookup_node("255=edge,0=zero", 0), Some("zero"));
+        assert_eq!(lookup_node("1=a=b", 1), Some("a=b"), "the first = splits; the rest is the sigil");
+    }
+
+    /// With no build variable the compiled-in table is empty: every id is off-fleet.
+    #[test]
+    fn unset_build_table_is_empty() {
+        if FLEET_ENV.is_empty() {
+            for id in 0u8..=255 {
+                assert_eq!(sigil_for_node(id), None);
+            }
         }
     }
 
@@ -421,38 +454,6 @@ mod tests {
                     .all(|b| b.is_ascii_lowercase() || b == b'-'));
             }
         }
-    }
-
-    /// FLEET_NODES parity (#35): every table row must match what the fleet
-    /// derivation says for its MAC — id via the XOR fold, sigil via the
-    /// MAC seed — so the hand-kept lookup can never drift from reality.
-    #[test]
-    fn fleet_node_sigils() {
-        for (mac, id, sigil) in [
-            (WATCH_A, 122u8, "eldritch-lantern"),
-            (WATCH_B, 236u8, "mythic-throne"),
-        ] {
-            assert_eq!(node_id_from_mac(mac), id);
-            assert_eq!(sigil_for_mac(mac).as_str(), sigil);
-            assert_eq!(sigil_for_node(id), Some(sigil));
-        }
-        // The CYD-C5's row has a DIFFERENT contract and its own assertions: the
-        // sigil is MAC-derived like everyone's, but the node id is smol's
-        // ALLOCATION (config-provisioned), NOT the fold. Both halves are pinned:
-        // if the fold ever changes, the 121 assertion catches it; if someone
-        // "fixes" the table to the derived id, the 176 assertion catches that.
-        for (mac, alloc_id, fold_id, sigil) in [
-            ([0x3Cu8, 0xDC, 0x75, 0x99, 0x8D, 0x18], 176u8, 121u8, "arcane-beacon"),
-            ([0x14u8, 0xC1, 0x9F, 0xD1, 0xC8, 0x10], 162u8, 150u8, "eldritch-insignia"),
-        ] {
-            assert_eq!(sigil_for_mac(mac).as_str(), sigil);
-            assert_eq!(node_id_from_mac(mac), fold_id, "the fold's answer (NOT the roster id)");
-            assert_eq!(sigil_for_node(alloc_id), Some(sigil));
-            assert_eq!(sigil_for_node(fold_id), None, "the derived id is deliberately absent");
-        }
-        // Off-fleet ids resolve to None (callers fall back to the MAC path).
-        assert_eq!(sigil_for_node(42), None);
-        assert_eq!(sigil_for_node(0), None);
     }
 
     /// The 0/255 remap in the node-id fold.
