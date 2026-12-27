@@ -315,7 +315,7 @@ export component LauncherOverlay {
             x: (parent.width - root.page-count * 10px
                 - (root.page-count - 1) * 12px) / 2;
             y: (parent.height - 10px) / 2 - 2px;
-            spacing: 12px;
+            spacing: Theme.sp3;
             for i in root.page-count: Rectangle {
                 width: 10px; height: 10px; border-radius: 5px;
                 background: root.page == i ? Theme.accent

@@ -239,7 +239,7 @@ export component StoryPage {
         y: root.height - Theme.safe-bottom - 40px;
         width: root.width - 2 * Theme.safe-side;
         height: 34px;
-        spacing: 8px;
+        spacing: Theme.sp2;
         // 438..472 — inside the 478 px safe area.
         Seg { label: "\u{2039} NEWER"; tapped => { root.page-prev(); } }
         Seg { label: "OLDER \u{203a}"; tapped => { root.page-next(); } }

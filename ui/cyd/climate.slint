@@ -171,7 +171,7 @@ export component ClimateOverlay {
         opacity: root.selected-index < 0 ? 1.0 : 0.0;
         viewport-height: root.cards.length * 68px;
         VerticalLayout {
-            spacing: 8px;
+            spacing: Theme.sp2;
             // PressTile (Recipe A): the row lights on finger-down — the tap used
             // to wait ~200 ms for the detail crossfade before ANY acknowledgment.
             for card[idx] in root.cards: PressTile {
@@ -297,7 +297,7 @@ export component ClimateOverlay {
         if root.selected-index >= 0: HorizontalLayout {
             x: Geom.content-x; y: 178px;
             width: Geom.content-w; height: 44px;
-            spacing: 4px;
+            spacing: Theme.sp1;
             if root.bit-set(root.cards[root.di].modes-mask, 1): Seg {
                 label: "OFF"; active: root.cards[root.di].mode == 0;
                 tapped => { root.set-mode(root.cards[root.di].id, 0); } }
