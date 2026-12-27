@@ -92,8 +92,13 @@ fn near_misses_are_real_values() {
         "198.51.1000.1",
         "198.18.0.9:7787",
         "203.0.1130.1",
-        "example.com",
         "myexample",
+        "myexample.com",
+        "example.com.lan",
+        "example.comx",
+        "notexample.org",
+        "example.network",
+        "example.de",
         "host.examples.lan",
         "100.64.0.9",
     ] {
@@ -107,4 +112,24 @@ fn is_example_agrees_with_the_warning() {
     assert!(build_addr::is_example("192.0.2.1"));
     assert!(build_addr::is_example("http://203.0.113.5:80/"));
     assert!(!build_addr::is_example("100.64.1.2"));
+}
+
+#[test]
+fn reserved_example_hosts_count_as_unset() {
+    for v in [
+        "example.com",
+        "example.net",
+        "example.org",
+        "host.example.com",
+        "x.example.org",
+        "EXAMPLE.NET",
+        "example.com.",
+        "http://example.com:8093/x",
+        "h.test.",
+        "h.invalid.",
+    ] {
+        let (n, out) = run(|_| Some(v));
+        assert_eq!(n, 6, "{v} is a placeholder: {out}");
+        assert!(build_addr::is_example(v), "{v}");
+    }
 }

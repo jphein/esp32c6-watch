@@ -68,7 +68,15 @@ mkroot $SIX; sed -i 's|^OTA_URL=.*|OTA_URL="http://story.example/x"|' "$work/r/.
 mkroot $SIX; sed -i 's|^OTA_URL=.*|OTA_URL="http://story.example:8093/x"|' "$work/r/.cargo/config.toml"; run
 { [ $RC -eq 1 ] && grep -q OTA_URL <<<"$OUT"; } && ok "an .example host with a port counts as unset: red" || bad ".example host with a port: red (rc=$RC)"
 mkroot $SIX; sed -i 's|^STORY_DAEMON_HOST=.*|STORY_DAEMON_HOST="example.com"|' "$work/r/.cargo/config.toml"; run
-[ $RC -eq 0 ] && ok "example.com is not a reserved label here: green" || bad "example.com: green (rc=$RC)"
+{ [ $RC -eq 1 ] && grep -q STORY_DAEMON_HOST <<<"$OUT"; } && ok "example.com is a reserved placeholder host: red" || bad "example.com: red (rc=$RC)"
+for h in example.net example.org host.example.com x.example.org example.com. "http://example.com:8093/x" HOST.EXAMPLE.NET h.test. h.invalid.; do
+  mkroot $SIX; sed -i "s|^STORY_DAEMON_HOST=.*|STORY_DAEMON_HOST=\"$h\"|" "$work/r/.cargo/config.toml"; run
+  { [ $RC -eq 1 ] && grep -q STORY_DAEMON_HOST <<<"$OUT"; } && ok "placeholder host $h counts as unset: red" || bad "placeholder host $h: red (rc=$RC)"
+done
+for h in myexample.com example.com.lan example.comx notexample.org example.network host.examples.lan example.de; do
+  mkroot $SIX; sed -i "s|^STORY_DAEMON_HOST=.*|STORY_DAEMON_HOST=\"$h\"|" "$work/r/.cargo/config.toml"; run
+  [ $RC -eq 0 ] && ok "host $h is a real value: green" || bad "host $h: green (rc=$RC)"
+done
 mkroot $SIX; sed -i '/^SCRY_HOST=/d' "$work/r/.cargo/config.toml"; sed -i '/^\[env\]/a SCRY_HOST.value = "VAL_dv"' "$work/r/.cargo/config.toml"; run
 [ $RC -eq 0 ] && ok "NAME.value inside [env] is set: green" || bad "NAME.value in [env]: green (rc=$RC)"
 mkroot $SIX; sed -i "s/^SCRY_HOST=.*/SCRY_HOST='VAL_lit'/" "$work/r/.cargo/config.toml"; run
@@ -76,7 +84,15 @@ mkroot $SIX; sed -i "s/^SCRY_HOST=.*/SCRY_HOST='VAL_lit'/" "$work/r/.cargo/confi
 mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST = { force = true }/' "$work/r/.cargo/config.toml"; run
 { [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "an inline table with no value key is not set: red" || bad "inline table without value: red (rc=$RC)"
 mkroot $SIX; run MQTT_BROKER=192.0.2.1:1883
-[ $RC -eq 0 ] && ok "a process example value does not override a real config value: green" || bad "process value over config (rc=$RC)"
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "a process example value beats a real config value (Cargo keeps the process value): red" || bad "process example over config: red (rc=$RC)"
+mkroot $SIX; run MQTT_BROKER=198.51.100.7:1883
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT" && ! grep -q 198.51.100 <<<"$OUT"; } && ok "the process example is named, its value never printed: red" || bad "process example named, not printed (rc=$RC)"
+mkroot $SIX; run MQTT_BROKER=mqtt.example.org
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "a process placeholder host beats a real config value: red" || bad "process placeholder host: red (rc=$RC)"
+mkroot SCRY_HOST; sed -i 's|^SCRY_HOST=.*|SCRY_HOST="192.0.2.5:7787"|' "$work/r/.cargo/config.toml"; run OTA_URL=x MQTT_BROKER=x STT_BRIDGE_IP=x STORY_DAEMON_HOST=x STORY_DAEMON_IP=x SCRY_HOST=real-host.lan
+[ $RC -eq 0 ] && ok "a real process value beats an example config value: green" || bad "real process over example config: green (rc=$RC)"
+mkroot $SIX; run MQTT_BROKER=
+[ $RC -eq 0 ] && ok "an empty process value is not set (Cargo falls back to the config): green" || bad "empty process value: green (rc=$RC)"
 mkroot OTA_URL SCRY_HOST MQTT_BROKER STT_BRIDGE_IP STORY_DAEMON_IP; run STORY_DAEMON_HOST=story.example
 { [ $RC -eq 1 ] && grep -q STORY_DAEMON_HOST <<<"$OUT"; } && ok "an example value in the process env counts as unset: red" || bad "example value in env: red (rc=$RC)"
 mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="198.18.0.9:7787"/' "$work/r/.cargo/config.toml"; run

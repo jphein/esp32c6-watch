@@ -52,20 +52,35 @@ row "multi-line new( call is red"           k.rs  $'let ip = Ipv4Address::new(\n
 row "multi-line 172.16/12 call is red"      k.rs  $'let ip = Ipv4Addr::new(\n    172, 20,\n    0, 1);' 1
 row "a multi-line 8-number array is green"  k.rs  $'let span: [u16; 8] = [\n  10, 11,\n  12, 13, 14, 15, 16, 17,\n];' 0
 row "a multi-line RFC 5737 array is green"  k.rs  $'let ip = [\n    192,\n    0,\n    2,\n    107,\n];' 0
-row "marker hides a hex constant"            m.rs  "const C: u32 = 0xC0A80000; // lan-audit: ok-bytes" 0
-row "marker hides a hex byte array"          m.rs  "const T: [u8; 4] = [0x0a, 0x14, 0x1e, 0x28]; // lan-audit: ok-bytes" 0
-row "marker hides a decimal byte array"      m.rs  "const P: [u8; 4] = [10, 20, 30, 40]; // lan-audit: ok-bytes" 0
+row "marker hides a hex constant"            m.rs  "const C: u32 = 0xC0A80000; // lan-audit: ok-bytes ARGB constant" 0
+row "marker hides a hex byte array"          m.rs  "const T: [u8; 4] = [0x0a, 0x14, 0x1e, 0x28]; // lan-audit: ok-bytes ARGB constant" 0
+row "marker hides a decimal byte array"      m.rs  "const P: [u8; 4] = [10, 20, 30, 40]; // lan-audit: ok-bytes ARGB constant" 0
 row "without the marker a hex constant is red"  m.rs "const C: u32 = 0xC0A80000;" 1
 row "without the marker a decimal array is red" m.rs "const P: [u8; 4] = [192, 168, 255, 0];" 1
-row "the marker cannot hide a dotted address"   m.rs "let h = \"10.1.2.3\"; // lan-audit: ok-bytes" 1
-row "the marker cannot hide a dotted address beside a constant" m.rs "let c = 0xC0A80000; let h = \"192.168.1.7\"; // lan-audit: ok-bytes" 1
-row "the marker cannot hide a new( call"        m.rs  "let a = Ipv4Address::new(10, 0, 6, 1); // lan-audit: ok-bytes" 1
-row "the marker cannot hide spaced dots"        m.rs  "let h = \"10 . 1 . 2 . 3\"; // lan-audit: ok-bytes" 1
-row "the marker cannot hide dotted hex"         m.rs  "let h = \"0x0a.0x01.0x02.0x03\"; // lan-audit: ok-bytes" 1
+row "the marker cannot hide a dotted address"   m.rs "let h = \"10.1.2.3\"; // lan-audit: ok-bytes ARGB constant" 1
+row "the marker cannot hide a dotted address beside a constant" m.rs "let c = 0xC0A80000; let h = \"192.168.1.7\"; // lan-audit: ok-bytes ARGB constant" 1
+row "the marker cannot hide a new( call"        m.rs  "let a = Ipv4Address::new(10, 0, 6, 1); // lan-audit: ok-bytes ARGB constant" 1
+row "the marker cannot hide spaced dots"        m.rs  "let h = \"10 . 1 . 2 . 3\"; // lan-audit: ok-bytes ARGB constant" 1
+row "the marker cannot hide dotted hex"         m.rs  "let h = \"0x0a.0x01.0x02.0x03\"; // lan-audit: ok-bytes ARGB constant" 1
 row "a near-marker does not hide"               m.rs  "const C: u32 = 0xC0A80000; // lan-audit: oops" 1
 row "a plain comment does not hide"             m.rs  "const C: u32 = 0xC0A80000; // lookup constant" 1
 row "the marker prefix alone does not hide"     m.rs  "const C: u32 = 0xC0A80000; // lan-audit: ok" 1
-row "a marker alone on a clean line is fine"    m.rs  "let n = 5; // lan-audit: ok-bytes" 0
+row "a bare marker (no reason) does not hide"      m.rs  "const C: u32 = 0xC0A80000; // lan-audit: ok-bytes" 1
+row "a marker with a one-word short reason does not hide" m.rs "const C: u32 = 0xC0A80000; // lan-audit: ok-bytes x" 1
+row "a marker with a two-character reason does not hide" m.rs "const C: u32 = 0xC0A80000; /* lan-audit: ok-bytes */" 1
+row "a marker with a colon and no reason does not hide" m.rs "const C: u32 = 0xC0A80000; // lan-audit: ok-bytes:" 1
+row "a marker with no space before the reason does not hide" m.rs "const C: u32 = 0xC0A80000; // lan-audit: ok-bytesARGB" 1
+row "a marker with a reason hides a hex constant"   m.rs  "const C: u32 = 0xC0A80000; // lan-audit: ok-bytes ARGB colour" 0
+row "a marker with a reason hides a decimal array" m.rs  "const T: [u8; 4] = [10, 20, 30, 40]; // lan-audit: ok-bytes lookup table" 0
+row "a reason does not let the marker hide a dotted address" m.rs "let h = \"10.1.2.3\"; // lan-audit: ok-bytes lookup table" 1
+row "multi-line array with a line comment per element is red"  k.rs  $'let ip = [\n    10, // net\n    0, // vlan\n    6, // subnet\n    107, // host\n];' 1
+row "multi-line array with a block comment between elements is red" k.rs $'let ip = [\n    10, /* a */\n    0,\n    /* b\n       c */ 6,\n    107,\n];' 1
+row "multi-line array with an attribute line between elements is red" k.rs $'let ip = [\n    10,\n    #[cfg(any())]\n    0,\n    6,\n    107,\n];' 1
+row "multi-line new( call with comments is red"    k.rs  $'let ip = Ipv4Address::new(\n    192, // a\n    168, // b\n    1,\n    7, // c\n);' 1
+row "a comment between the elements of a documentation-range array is green" k.rs $'let ip = [\n    192, // a\n    0,\n    2,\n    107,\n];' 0
+row "a comment between the elements of an 8-number array is green" k.rs $'let a = [\n    10, // a\n    11, 12, 13, 14, 15, 16, 17,\n];' 0
+row "a url before the bracket on the same line does not hide a multi-line array" k.rs $'let u = "http://x"; let a = [\n    10,\n    0,\n    6,\n    107,\n];' 1
+row "a marker alone on a clean line is fine"    m.rs  "let n = 5; // lan-audit: ok-bytes ARGB constant" 0
 row "a short hex number is green"           j.rs  "let x = 0x0a; let y = 0x0a0b;" 0
 row "a longer hex array is green"           j.rs  "let x = [0x0a, 0x0b, 0x0c, 0x0d, 0x0e];" 0
 row "a hex colour is green"                 j.md  "color #0a0a0a0a and 0xff0000" 0
@@ -78,7 +93,7 @@ row "the audit script itself is not scanned"  tools/lan-addr-audit.sh "x 10.1.2.
 row "its rows file is not scanned"  tools/test-lan-addr-audit.sh "x 10.1.2.3" 0
 row "address at end of line is red"   f.md        "to 10.20.30.40" 1
 if "$AUDIT" >/dev/null 2>&1; then echo "ok   the audit is clean on this repository's own tracked tree"; else echo "FAIL the audit is clean on this repository's own tracked tree"; fail=1; fi
-for k in "decimal integer" "three-octet CIDR" "IPv6" "concatenat" "mixed hex and decimal" "binary file" "ok-bytes"; do
+for k in "reason" "decimal integer" "three-octet CIDR" "IPv6" "concatenat" "mixed hex and decimal" "binary file" "ok-bytes"; do
   if sed -n '1,/^set -u/p' "$AUDIT" | grep -qi "$k"; then echo "ok   the audit header documents: $k"; else echo "FAIL the audit header documents: $k"; fail=1; fi
 done
 exit $fail
