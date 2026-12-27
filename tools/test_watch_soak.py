@@ -249,6 +249,26 @@ class Echo(unittest.TestCase):
         self.assertEqual(ws.classify_line("[NOTIFY] rejected Exception 'x' mepc=0x2"), "panic")
         self.assertEqual(ws.classify_line("[OTA] announce rejected Exception 'x' mepc=0x2"), "panic")
 
+    def test_the_summoned_echo_does_not_score(self):
+        # src/apps/scry_kiosk.rs: println!("[SCRY] {} -> {} (summoned)", uid, host); the host comes from the server's
+        # reply, bounded to 24 bytes (scry-proto HOST_CAP) and otherwise unchecked, so "access fault" (12 B) fits
+        for phrase in self.PHRASES:
+            line = "[SCRY] 04a1b2c3 -> %s (summoned)" % phrase
+            self.assertIsNone(ws.classify_line(line), line)
+            self.assertIsNone(ws.classify_line(line + "\r\n"), "with the line ending")
+        self.assertEqual(ws.count_banners("[SCRY] 04a1b2c3 -> ESP-ROM:esp32c6 (summoned)"), 0)
+        self.assertIsNone(ws.classify_line("   [SCRY] 04a1b2c3 -> panicked (summoned)"), "indented")
+
+    def test_a_scry_line_that_is_not_the_whole_summoned_echo_still_scores(self):
+        self.assertEqual(ws.classify_line("[SCRY] 04a1b2c3 -> host Exception 'x' mepc=0x2"), "panic", "no (summoned) end")
+        self.assertEqual(ws.classify_line("Exception 'x' mepc=0x2 [SCRY] 04a1b2c3 -> host (summoned)"), "panic", "not at the start")
+        self.assertEqual(ws.classify_line("[SCRY] -> host panicked (summoned)"), "panic", "no uid")
+        self.assertEqual(ws.classify_line("[SCRY] 04a1b2c3 panicked (summoned)"), "panic", "no arrow")
+
+    def test_the_real_summoned_line_is_not_a_crash_in_main(self):
+        code, text, _ = run_main(["/dev/x", "1"], [b"[SCRY] 04a1b2c3 -> gatekeeper (summoned)\n"])
+        self.assertIn("trial 1/1: alive", text)
+
     def test_main_does_not_score_an_echoed_crash_phrase(self):
         script = [b"[NOTIFY] rejected (malformed: panicked Exception 'x' access fault)\n",
                   b"[OTA] announce rejected (malformed: ESP-ROM:esp32c6)\n",
