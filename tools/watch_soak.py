@@ -16,7 +16,7 @@
 # A 12 s window scored a 4/4-panic build as 0/4 stable during the 2026-07-26
 # investigation. Default is now 50 s to clear the slowest known signature; only
 # shorten it deliberately, for a bug whose latency you have already measured.
-import sys, time, subprocess
+import re, sys, time, subprocess
 from collections import Counter
 
 # Measured failure latencies on this fleet (seconds, the slowest of each signature); the table the header
@@ -52,8 +52,14 @@ BANNER = "ESP-ROM:esp32c6"
 ECHO_PREFIXES = ("[NOTIFY] rejected (", "[OTA] announce rejected (", "[SAY] from ", "[SCRY] tap refused: ")
 
 
+# `[SCRY] <uid> -> <host> (summoned)` (src/apps/scry_kiosk.rs): the uid comes first, so it is matched as a whole line.
+# The host is taken from the server's reply and only length-capped (24 B, scry-proto HOST_CAP), so it can hold a crash
+# phrase. A host with a newline in it is the same named limit as the other echoes.
+SUMMONED_ECHO = re.compile(r"\s*\[SCRY\] \S+ -> .* \(summoned\)\s*")
+
+
 def is_echo(s):
-    return s.lstrip().startswith(ECHO_PREFIXES)
+    return s.lstrip().startswith(ECHO_PREFIXES) or SUMMONED_ECHO.fullmatch(s) is not None
 
 
 def count_banners(s):
