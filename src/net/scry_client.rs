@@ -130,7 +130,10 @@ pub async fn post_tap(stack: Stack<'static>, uid: &str) -> TapOutcome {
         return TapOutcome::Failed("tap: non-utf8 response");
     };
     if !text.starts_with("HTTP/1.0 200") && !text.starts_with("HTTP/1.1 200") {
-        println!("[SCRY] tap refused: {}", text.lines().next().unwrap_or("?"));
+        println!(
+            "[SCRY] tap refused: {}",
+            echo_safe::Escaped(text.lines().next().unwrap_or("?"))
+        );
         return TapOutcome::Failed("tap: non-200 (token? binding route?)");
     }
     // Peel the host field with the host-TESTED parser (scry-proto): bound /

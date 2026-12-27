@@ -1,0 +1,198 @@
+// The expression face (#10): a round face drawn from a few whole numbers, no font and no image, so
+// it costs no glyph set and no bitmap in flash. The numbers come from crates/emote
+// (`Emotion::params`), where a host test pins what each emotion means.
+//
+// Drawn with Rectangles and one clipped half-ring only (no Path, no rotation: the software renderer
+// path this UI already uses), and with whole-number scaling only (int * length / int) so no float
+// arithmetic lands in a binding (see the Xtensa isel note in shell.slint).
+//
+//   eyes  : 0 dot · 1 arc up (happy) · 2 arc down (closed) · 3 wide · 4 wink · 5 flat line
+//   mouth : -3..3, a frown to a smile; 0 is a flat line
+//   open  : 0 closed · 1 a little · 2 wide
+//   brow  : -2..2, inner ends up (sad) to inner ends down (angry); 0 draws none
+//   blush, tear : cheek patches; a tear under the right eye
+
+// A half ring: the top half (`top`) or the bottom half of a ring `w` wide and `h` tall, `t` thick.
+component HalfRing {
+    in property <length> w;
+    in property <length> h;
+    in property <length> t;
+    in property <bool> top: true;
+    in property <color> ink;
+    width: root.w;
+    height: root.h;
+    Rectangle {
+        clip: true;
+        width: root.w;
+        height: root.h;
+        Rectangle {
+            y: root.top ? 0px : -root.h;
+            width: root.w;
+            height: root.h * 2;
+            border-radius: root.h;
+            border-width: root.t;
+            border-color: root.ink;
+        }
+    }
+}
+
+component EmoteEye {
+    in property <int> kind;
+    in property <bool> right;
+    in property <length> e;
+    in property <color> ink;
+    // 4 is a wink: the right eye closes, the left stays a dot.
+    property <int> k: root.kind == 4 ? (root.right ? 1 : 0) : root.kind;
+    width: root.e * 2;
+    height: root.e * 2;
+    if root.k == 0: Rectangle {
+        x: root.e / 2;
+        y: root.e / 2;
+        width: root.e;
+        height: root.e;
+        border-radius: root.e / 2;
+        background: root.ink;
+    }
+    if root.k == 1: HalfRing { x: 0px; y: root.e / 2; w: root.e * 2; h: root.e; t: root.e / 3; top: true; ink: root.ink; }
+    if root.k == 2: HalfRing { x: 0px; y: root.e / 2; w: root.e * 2; h: root.e; t: root.e / 3; top: false; ink: root.ink; }
+    if root.k == 3: Rectangle {
+        width: root.e * 2;
+        height: root.e * 2;
+        border-radius: root.e;
+        background: #ffffff;
+        border-width: root.e / 4;
+        border-color: root.ink;
+        Rectangle {
+            x: root.e / 2;
+            y: root.e / 2;
+            width: root.e;
+            height: root.e;
+            border-radius: root.e / 2;
+            background: root.ink;
+        }
+    }
+    if root.k == 5: Rectangle {
+        y: root.e - root.e / 6;
+        width: root.e * 2;
+        height: root.e / 3;
+        background: root.ink;
+    }
+}
+
+// One brow: two short bars that step, so the slope reads without rotating anything.
+component EmoteBrow {
+    in property <int> slope;
+    in property <bool> right;
+    in property <length> d;
+    in property <color> ink;
+    // How far the inner and outer bars sit from the brow line.
+    property <length> step: root.slope * root.d / 40;
+    width: root.d / 4;
+    height: root.d / 8;
+    Rectangle {
+        x: root.right ? root.d / 8 : 0px;
+        y: root.step * -1;
+        width: root.d / 8;
+        height: root.d / 32;
+        background: root.ink;
+    }
+    Rectangle {
+        x: root.right ? 0px : root.d / 8;
+        y: root.step;
+        width: root.d / 8;
+        height: root.d / 32;
+        background: root.ink;
+    }
+}
+
+export component EmoteFace {
+    in property <length> diameter: 64px;
+    in property <int> eyes: 0;
+    in property <int> mouth: 0;
+    in property <int> open: 0;
+    in property <int> brow: 0;
+    in property <bool> blush: false;
+    in property <bool> tear: false;
+
+    // One-off emoji colours, the same in dark and light: a face keeps its colour on either theme.
+    property <color> skin: #f5c542;
+    property <color> ink: #3a2a08;
+    property <length> e: root.diameter / 8;
+
+    width: root.diameter;
+    height: root.diameter;
+
+    Rectangle {
+        width: root.diameter;
+        height: root.diameter;
+        border-radius: root.diameter / 2;
+        background: root.skin;
+    }
+
+    if root.blush: Rectangle {
+        x: root.diameter / 8;
+        y: root.diameter * 11 / 20;
+        width: root.diameter / 6;
+        height: root.diameter / 10;
+        border-radius: root.diameter / 20;
+        background: #ff6f8f90;
+    }
+    if root.blush: Rectangle {
+        x: root.diameter * 7 / 8 - root.diameter / 6;
+        y: root.diameter * 11 / 20;
+        width: root.diameter / 6;
+        height: root.diameter / 10;
+        border-radius: root.diameter / 20;
+        background: #ff6f8f90;
+    }
+
+    EmoteEye { x: root.diameter * 3 / 10 - root.e; y: root.diameter * 2 / 5 - root.e; kind: root.eyes; right: false; e: root.e; ink: root.ink; }
+    EmoteEye { x: root.diameter * 7 / 10 - root.e; y: root.diameter * 2 / 5 - root.e; kind: root.eyes; right: true; e: root.e; ink: root.ink; }
+
+    if root.brow != 0: EmoteBrow { x: root.diameter * 3 / 10 - root.diameter / 8; y: root.diameter * 11 / 50; slope: root.brow; right: false; d: root.diameter; ink: root.ink; }
+    if root.brow != 0: EmoteBrow { x: root.diameter * 7 / 10 - root.diameter / 8; y: root.diameter * 11 / 50; slope: root.brow; right: true; d: root.diameter; ink: root.ink; }
+
+    if root.tear: Rectangle {
+        x: root.diameter * 7 / 10 - root.diameter / 28;
+        y: root.diameter * 11 / 20;
+        width: root.diameter / 14;
+        height: root.diameter / 9;
+        border-radius: root.diameter / 28;
+        background: #4aa8ff;
+    }
+
+    // Mouth: open is a filled bar, closed is a flat line or a half ring that curves with `mouth`.
+    if root.open > 0: Rectangle {
+        x: (root.diameter - self.width) / 2;
+        y: root.diameter * 7 / 10;
+        width: root.open == 2 ? root.diameter / 3 : root.diameter / 5;
+        height: root.open == 2 ? root.diameter / 4 : root.diameter / 8;
+        border-radius: self.height / 2;
+        background: root.ink;
+    }
+    if root.open == 0 && root.mouth == 0: Rectangle {
+        x: root.diameter * 3 / 10;
+        y: root.diameter * 7 / 10;
+        width: root.diameter * 2 / 5;
+        height: root.diameter / 32;
+        background: root.ink;
+    }
+    if root.open == 0 && root.mouth > 0: HalfRing {
+        x: root.diameter * 3 / 10;
+        y: root.diameter * 13 / 20;
+        w: root.diameter * 2 / 5;
+        h: root.mouth * root.diameter / 20;
+        t: root.diameter / 32;
+        top: false;
+        ink: root.ink;
+    }
+    if root.open == 0 && root.mouth < 0: HalfRing {
+        x: root.diameter * 3 / 10;
+        y: root.diameter * 7 / 10;
+        w: root.diameter * 2 / 5;
+        h: root.mouth * root.diameter / -20;
+        t: root.diameter / 32;
+        top: true;
+        ink: root.ink;
+    }
+}

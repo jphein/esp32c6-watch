@@ -173,6 +173,12 @@ export component WatchShell inherits Window {
     in property <float> voice-level: 0.0;
     in property <string> voice-transcript;
     in property <string> voice-error;
+    in property <int> voice-face-eyes: 0;    // the expression face (#10): crates/emote's FaceParams
+    in property <int> voice-face-mouth: 0;
+    in property <int> voice-face-open: 0;
+    in property <int> voice-face-brow: 0;
+    in property <bool> voice-face-blush: false;
+    in property <bool> voice-face-tear: false;
 
     // Endless LitRPG reader (#story). Four pages behind one overlay; every value
     // is pushed from Rust, which stream-parses the daemon's JSON so nothing large
@@ -280,6 +286,10 @@ export component WatchShell inherits Window {
     in property <bool> hint-down: false;
     in property <bool> hints-lit: false;
     in property <bool> aod: false;
+    // AOD burn-in guard (#28): the whole AOD scene is nudged by this many px, a new step each minute
+    // (crates/aod-shift), set from Rust as lengths so the bindings below only add.
+    in property <length> aod-shift-x: 0px;
+    in property <length> aod-shift-y: 0px;
     in property <string> toast-text: "";
     // Power menu (#48): raised by the HARDWARE power key (AXP2101 PWRON
     // long-press, polled in main.rs) — not an AppState/registry overlay, so
@@ -923,6 +933,12 @@ export component WatchShell inherits Window {
         level: root.voice-level;
         transcript: root.voice-transcript;
         error-text: root.voice-error;
+        face-eyes: root.voice-face-eyes;
+        face-mouth: root.voice-face-mouth;
+        face-open: root.voice-face-open;
+        face-brow: root.voice-face-brow;
+        face-blush: root.voice-face-blush;
+        face-tear: root.voice-face-tear;
         ptt-pressed => { root.voice-ptt-pressed(); }
         ptt-released => { root.voice-ptt-released(); }
         // Chevron close: clear the flag directly (same as the Theme overlay and
@@ -1134,16 +1150,16 @@ export component WatchShell inherits Window {
         width: 100%; height: 100%;
         background: #000000;
         Text {
-            x: (parent.width - self.width) / 2;
-            y: 180px;
+            x: (parent.width - self.width) / 2 + root.aod-shift-x;
+            y: 180px + root.aod-shift-y;
             text: root.time-text;
             color: #6b7690;
-            font-size: 84px;
+            font-size: Theme.t-display;
             font-weight: 300;
         }
         Text {
-            x: (parent.width - self.width) / 2;
-            y: 300px;
+            x: (parent.width - self.width) / 2 + root.aod-shift-x;
+            y: 300px + root.aod-shift-y;
             text: root.date-text;
             color: Theme.faint;
             font-size: 18px;

@@ -97,7 +97,7 @@
 //!   the margin hysteresis prevent ping-pong. Not seamless (~1–3 s drop) but
 //!   it follows you room to room.
 //! - **SSID-agnostic**: it pins strongest-of-whatever-`ssid`-is, so it works
-//!   for `roam`, the `jplovescl` stopgap, or any future network unchanged.
+//!   for `roam`, the stopgap home network, or any future network unchanged.
 //! - esp-radio's `wifi_sta_config_t` has NO FT/MDE fields — it always
 //!   negotiates plain WPA2-PSK (00-0F-AC:2), never FT-PSK. All watch-side; no
 //!   AP/infra config is touched.
@@ -1139,7 +1139,7 @@ fn apply_station_config(controller: &mut WifiController<'static>, st: &mut St) -
 /// *different* BSSIDs on the *same* channel — a per-BSSID view makes that shared
 /// majority invisible. See `mesh_elect`'s module docs.
 ///
-/// SSID-agnostic: whatever `ssid` is (`roam`, `jplovescl`, …), it reports the
+/// SSID-agnostic: whatever `ssid` is (`roam`, the stopgap home network, …), it reports the
 /// channels advertising it.
 async fn scan_channels(
     controller: &mut WifiController<'static>,

@@ -99,7 +99,7 @@ export component SoundLevel {
         y: 162px;
         text: root.mic-dbfs <= -59.5 ? "-\u{221e}" : "\{round(root.mic-dbfs)}";
         color: root.level-color;
-        font-size: 84px;
+        font-size: Theme.t-display;
         font-weight: 700;
     }
     Text {
@@ -163,10 +163,10 @@ export component SoundLevel {
     }
 
     // Scale labels under the bar (-60 / -40 / -20 / 0), centred on each tick.
-    Text { x: root.bar-x - self.width / 2;                    y: root.bar-y + 40px; text: "-60"; color: Theme.dim; font-size: 13px; }
-    Text { x: root.bar-x + root.bar-w * 0.333 - self.width / 2; y: root.bar-y + 40px; text: "-40"; color: Theme.dim; font-size: 13px; }
-    Text { x: root.bar-x + root.bar-w * 0.667 - self.width / 2; y: root.bar-y + 40px; text: "-20"; color: Theme.dim; font-size: 13px; }
-    Text { x: root.bar-x + root.bar-w - self.width / 2;        y: root.bar-y + 40px; text: "0";   color: Theme.dim; font-size: 13px; }
+    Text { x: root.bar-x - self.width / 2;                    y: root.bar-y + 40px; text: "-60"; color: Theme.dim; font-size: Theme.t-caption; }
+    Text { x: root.bar-x + root.bar-w * 0.333 - self.width / 2; y: root.bar-y + 40px; text: "-40"; color: Theme.dim; font-size: Theme.t-caption; }
+    Text { x: root.bar-x + root.bar-w * 0.667 - self.width / 2; y: root.bar-y + 40px; text: "-20"; color: Theme.dim; font-size: Theme.t-caption; }
+    Text { x: root.bar-x + root.bar-w - self.width / 2;        y: root.bar-y + 40px; text: "0";   color: Theme.dim; font-size: Theme.t-caption; }
 
     // Peak-hold numeric readout.
     Text {
@@ -196,7 +196,7 @@ export component SoundLevel {
     }
     Text {
         x: (parent.width - self.width) / 2; y: 398px;
-        text: "+\{root.gain-db} dB"; color: Theme.soft; font-size: 22px; font-weight: 700;
+        text: "+\{root.gain-db} dB"; color: Theme.soft; font-size: Theme.t-value; font-weight: 700;
     }
     plus-btn := Stepper {
         x: root.bar-x + root.bar-w - 56px; y: 378px; width: 56px; height: 48px;
@@ -211,7 +211,7 @@ export component SoundLevel {
         y: 452px;
         text: "relative dBFS \u{00b7} not calibrated dB SPL";
         color: Theme.faint;
-        font-size: 14px;
+        font-size: Theme.t-label;
         letter-spacing: 1px;
     }
 }

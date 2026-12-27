@@ -4391,7 +4391,11 @@ async fn main(_spawner: Spawner) -> ! {
                             // Same arrival cue as a ping so it can't be missed.
                             let _ = audio_out::play_chime();
                             audio_out::service_amp(&mut amp_en, &mut audio_codec);
-                            println!("[SAY] from {}: {}", from.as_str(), text.as_str());
+                            println!(
+                                "[SAY] from {}: {}",
+                                echo_safe::Escaped(from.as_str()),
+                                echo_safe::Escaped(text.as_str())
+                            );
                         }
                         Some(MeshEvent::Elected { decision }) => {
                             // Adopted a peer's higher epoch. Same handling as
@@ -7121,6 +7125,9 @@ async fn main(_spawner: Spawner) -> ! {
                         if let Some(dt) = last_dt.as_ref() {
                             if dt.minutes != aod_last_minute {
                                 aod_last_minute = dt.minutes;
+                                // #28: a new step of the burn-in walk with each minute's repaint
+                                let (sx, sy) = aod_shift::shift(dt.hours as u32 * 60 + dt.minutes as u32);
+                                shell.set_aod_shift(sx, sy);
                                 #[cfg(feature = "debug-console")]
                                 let _t0 = Instant::now();
                                 shell.render(&mut display);

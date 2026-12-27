@@ -208,6 +208,35 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
   done
   info "total: $TOTAL host tests"
 
+  # #28: a font-size literal that equals a type-scale token uses the token (text scan, no build).
+  note "type tokens (#28)"
+  if audit=$(python3 tools/type-token-audit.py 2>&1); then
+    pass "${audit##*$'\n'}"
+  else
+    fail "font-size literals that equal a type token: $(grep -c '^UNTOKENED' <<<"$audit") (tools/type-token-audit.py)"
+    grep -E '^UNTOKENED' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
+
+  # #65 item 5: the soak harness keeps a window longer than the slowest known failure, and a
+  # clean run in a shorter one is INCONCLUSIVE (host test, no device).
+  note "watch_soak (#65)"
+  if soak=$(python3 -I tools/test_watch_soak.py 2>&1); then
+    pass "watch_soak: $(grep -E '^Ran ' <<<"$soak")"
+  else
+    fail "tools/test_watch_soak.py"
+    tail -12 <<<"$soak" | sed 's/^/        /'
+  fi
+
+  # #65: the Embassy task count stays within TASK_BUDGET (text scan, no build). Adding a task means
+  # raising the budget in the same diff, with the heap numbers.
+  note "task budget (#65)"
+  if audit=$(python3 tools/task-budget-audit.py 2>&1); then
+    pass "${audit##*$'\n'}"
+  else
+    fail "Embassy task count: ${audit##*$'\n'} (tools/task-budget-audit.py)"
+    grep -E '^TASK ' <<<"$audit" | head -12 | sed 's/^/        /'
+  fi
+
   # #92: every non-pin board constant has a real reader (pins are documentation
   # of record by design; see src/board/mod.rs). Text scan, no build: cheap.
   note "board constants (#92)"

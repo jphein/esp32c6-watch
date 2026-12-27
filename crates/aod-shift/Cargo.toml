@@ -1,0 +1,8 @@
+[package]
+name = "aod-shift"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "AOD pixel-shift schedule (#28): a slow, bounded, continuous walk of the always-on clock against AMOLED burn-in. Pure no_std, host-tested."
+
+[dependencies]
