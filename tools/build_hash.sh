@@ -13,8 +13,8 @@
 #   * `build.rs`         — bakes it into the image (`BUILD_HASH` rustc-env)
 #   * `tools/preflight.sh` — compares it against the `WSIGIL:` marker in the ELF,
 #                            which is how a stale stamp gets caught
-#   * `~/.local/bin/fambuild` — computes it on the workstation and exports it, because
-#                            fambuild rsyncs the tree to the build host EXCLUDING
+#   * `~/.local/bin/remotebuild` — computes it on the workstation and exports it, because
+#                            remotebuild rsyncs the tree to the build host EXCLUDING
 #                            `/.git`, so git is unavailable at the far end and a
 #                            remote build would otherwise stamp `no-git`
 #

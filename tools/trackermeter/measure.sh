@@ -6,7 +6,7 @@
 #   TRACKERMETER_STAGE=/tmp/tm tools/trackermeter/measure.sh    # pin for build reuse
 #
 # See README.md. Host build only — touches no hardware, opens no serial port, and
-# is NOT a fambuild target: like lunameter it has to build AND RUN locally to emit
+# is NOT a remotebuild target: like lunameter it has to build AND RUN locally to emit
 # frames, so the "compile on the build host" rule does not apply.
 set -euo pipefail
 

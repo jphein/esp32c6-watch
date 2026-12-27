@@ -52,13 +52,13 @@ mkcopy() {  # mkcopy <dir>
   { echo '[env]'; for v in OTA_URL SCRY_HOST MQTT_BROKER STT_BRIDGE_IP STORY_DAEMON_HOST STORY_DAEMON_IP; do echo "$v=\"real-$v.lan\""; done; } >"$1/.cargo/config.toml"
 }
 stub="$work/stub"; mkdir -p "$stub"
-printf '#!/bin/sh\necho "stub-ssh $*" >>"%s/calls"\nexit 0\n' "$work" >"$stub/ssh"; cp "$stub/ssh" "$stub/scp"; cp "$stub/ssh" "$stub/fambuild"; chmod +x "$stub/ssh" "$stub/scp" "$stub/fambuild"
+printf '#!/bin/sh\necho "stub-ssh $*" >>"%s/calls"\nexit 0\n' "$work" >"$stub/ssh"; cp "$stub/ssh" "$stub/scp"; cp "$stub/ssh" "$stub/remotebuild"; chmod +x "$stub/ssh" "$stub/scp" "$stub/remotebuild"
 penv() { env -i HOME="$HOME" PATH="$stub:$PATH" LAN_ENV_CARGO_HOME="$work/nohome" "$@"; }
 mkcopy "$work/pc"; rm -f "$work/h2"
-out=$(penv WATCH_HOSTS_FILE="$work/h2" bash "$work/pc/tools/preflight.sh" --builder fambuild --tests-only 2>&1); rc=$?
-{ [ $rc -ne 0 ] && grep -q BUILD_HOST <<<"$out"; } && ok "preflight --builder fambuild without BUILD_HOST: refuses naming it" || bad "preflight needs BUILD_HOST (rc=$rc)"
+out=$(penv WATCH_HOSTS_FILE="$work/h2" bash "$work/pc/tools/preflight.sh" --builder remotebuild --tests-only 2>&1); rc=$?
+{ [ $rc -ne 0 ] && grep -q BUILD_HOST <<<"$out"; } && ok "preflight --builder remotebuild without BUILD_HOST: refuses naming it" || bad "preflight needs BUILD_HOST (rc=$rc)"
 printf 'BUILD_HOST=filehost\n' >"$work/h2"; rm -f "$work/calls"
-out=$(penv WATCH_HOSTS_FILE="$work/h2" timeout -k 2 20 bash "$work/pc/tools/preflight.sh" --builder fambuild --tests-only 2>&1); rc=$?
+out=$(penv WATCH_HOSTS_FILE="$work/h2" timeout -k 2 20 bash "$work/pc/tools/preflight.sh" --builder remotebuild --tests-only 2>&1); rc=$?
 ! grep -q "BUILD_HOST" <<<"$out" && ok "preflight reads BUILD_HOST from hosts.local.env (no refusal)" || bad "preflight ignores the hosts file ($out)"
 mkcopy "$work/oc"; rm -f "$work/h3"
 out=$(penv WATCH_HOSTS_FILE="$work/h3" bash "$work/oc/tools/ota_push.sh" --clear 2>&1); rc=$?

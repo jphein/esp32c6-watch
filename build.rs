@@ -155,11 +155,11 @@ fn stamp_build_sigil() {
         }
     }
 
-    // fambuild (the standard build path since 2026-07-29) rsyncs the worktree to
+    // remotebuild (the standard build path since 2026-07-29) rsyncs the worktree to
     // the remote build host EXCLUDING `/.git`, so git is unavailable at the far end and every
     // remote build would stamp `no-git` — silently defeating the whole mechanism
     // on the path that produces most images. So an externally computed hash wins:
-    // fambuild runs `tools/build_hash.sh` on the workstation, where git exists, and exports
+    // remotebuild runs `tools/build_hash.sh` on the workstation, where git exists, and exports
     // the result.
     println!("cargo:rerun-if-env-changed=WATCH_BUILD_HASH");
     if let Ok(ext) = std::env::var("WATCH_BUILD_HASH") {

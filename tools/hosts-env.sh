@@ -1,7 +1,7 @@
 # hosts-env.sh: source this from a tool that needs a host name (never executed on its own).
 #
 # The public tree names no machine. A tool that talks to one reads its name from the environment:
-#   BUILD_HOST       ssh name of the remote build host (tools/build-s3.sh, preflight --builder fambuild, ota_push.sh)
+#   BUILD_HOST       ssh name of the remote build host (tools/build-s3.sh, preflight --builder remotebuild, ota_push.sh)
 #   OTA_SSH_HOST     ssh name of the host that serves the OTA image and can reach the broker (ota_push.sh, watchctl)
 #   OTA_REMOTE_DIR   directory on that host the image is copied to (ota_push.sh)
 #   BRIDGE_HOST      user@host the watch bridge is deployed to (tools/watch-bridge/deploy.sh)

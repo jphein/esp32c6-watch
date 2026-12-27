@@ -571,8 +571,8 @@ Per the brief: **build only, do not flash — both watches are in use.**
 
 1. `cargo test -p tts-proto --target x86_64-unknown-linux-gnu` — host tests green.
 2. Each host crate with `-p`. **Do NOT use `cargo test --workspace`** — see §8.4.
-3. `fambuild build --release --bin esp32c6-watch` — clean.
-4. `fambuild build --release --bin esp32c6-watch --features debug-console` — clean. **Both**
+3. `remotebuild build --release --bin esp32c6-watch` — clean.
+4. `remotebuild build --release --bin esp32c6-watch --features debug-console` — clean. **Both**
    configurations, because release and debug-console builds have historically diverged on exactly
    this class of memory bug (#65: "debug-console builds never crash, which is exactly why every
    automated check passed while release builds died").
@@ -587,10 +587,10 @@ Per the brief: **build only, do not flash — both watches are in use.**
 |---|---|
 | `cargo test -p tts-proto` | **30 passed** (12 compose, 18 wire) |
 | all 11 host crates | **178 passed, 0 failed** — no regressions |
-| `fambuild --release` (default, `tts` off) | **links clean**; +136 B `.bss`, +116 B ROM |
-| `fambuild --release --features debug-console` | **links clean** |
-| `fambuild --release --features tts` | ROM overflow by **2,938 B** — expected, §6.7 |
-| `fambuild --release --features tts,debug-console` | ROM overflow by **8,750 B** (debug-console is itself ~5.8 KB) |
+| `remotebuild --release` (default, `tts` off) | **links clean**; +136 B `.bss`, +116 B ROM |
+| `remotebuild --release --features debug-console` | **links clean** |
+| `remotebuild --release --features tts` | ROM overflow by **2,938 B** — expected, §6.7 |
+| `remotebuild --release --features tts,debug-console` | ROM overflow by **8,750 B** (debug-console is itself ~5.8 KB) |
 | stack gap (default build) | 75,040 B — **+3,360 B over the floor** |
 | stack gap (with `tts`) | 74,760 B — **+3,080 B over the floor** |
 | bridge `POST /tts` end-to-end | **verified on a throwaway instance**, §8.2 |

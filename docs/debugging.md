@@ -114,8 +114,8 @@ dbgcon> state
 ### Build + deploy a test build (the slot-trap-proof path)
 ```bash
 # Build on the build host (wake it first if ssh fails: wake the host first)
-fambuild build --release --bin esp32c6-watch --features debug-console
-scp buildhost:fambuild/<worktree-name>/target/riscv32imac-unknown-none-elf/release/esp32c6-watch /tmp/fw.elf
+remotebuild build --release --bin esp32c6-watch --features debug-console
+scp buildhost:remotebuild/<worktree-name>/target/riscv32imac-unknown-none-elf/release/esp32c6-watch /tmp/fw.elf
 tools/watchctl deploy <sigil> /tmp/fw.elf
 ```
 `deploy` converts the ELF (`espflash save-image`), gates the size
@@ -186,9 +186,9 @@ things worse.)
 
 ## Builds
 
-- Builds go to the remote build host: `fambuild build --release --bin esp32c6-watch
+- Builds go to the remote build host: `remotebuild build --release --bin esp32c6-watch
   [--features debug-console]` from a worktree. ELF lands at
-  `buildhost:~/fambuild/<worktree-name>/target/riscv32imac-unknown-none-elf/release/esp32c6-watch`.
+  `buildhost:~/remotebuild/<worktree-name>/target/riscv32imac-unknown-none-elf/release/esp32c6-watch`.
   If ssh fails, wake the host first (standing authorization —
   don't stall).
 - Image gate: the saved image must be **≤ 6,225,920 B** — the 6 MB OTA slot less

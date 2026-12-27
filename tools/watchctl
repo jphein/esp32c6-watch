@@ -1025,7 +1025,7 @@ def _tree_hash() -> str:
 def say_image_sigil(binp: Path) -> dict:
     """Print the image's build stamp, and shout if it does not match this tree.
 
-    The staleness check matters more since builds moved to the build host: fambuild
+    The staleness check matters more since builds moved to the build host: remotebuild
     runs cargo on the remote host, and if the artifact is not fetched back the
     LOCAL target/ path still holds an older binary. Deploying that path then
     flashes the stale image while the build log says success — measured on
@@ -1047,10 +1047,10 @@ def say_image_sigil(binp: Path) -> dict:
         say("  " + "!" * 60)
         say(f"  HASH MISMATCH: image '{sig['hash']}' vs tree '{want}'")
         say("  TWO causes, and this test tells them apart:")
-        say("    did `fambuild: fetched ...` appear in the build output?")
+        say("    did `remotebuild: fetched ...` appear in the build output?")
         say("      YES -> the tree moved DURING the build (agents commit faster "
             "than a 2-minute link). Benign: the ELF is exactly what was built.")
-        say("             Trust the image's WSIGIL above; re-running fambuild just "
+        say("             Trust the image's WSIGIL above; re-running remotebuild just "
             "chases a moving target.")
         say("      NO  -> the remote build never came back and this path holds "
             "OLDER bytes. That is the dangerous one — rebuild before flashing.")

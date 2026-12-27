@@ -5,10 +5,11 @@
 # itself private, so it is NOT in this file: it is read from a local, gitignored file (default
 # `.lan-names.local` in the repo root, or the path in LAN_NAMES_FILE). One extended regular expression per line,
 # matched case-insensitively; blank lines and lines starting with `#` are ignored. The line `@mac` turns on the
-# built-in check for a MAC address (six colon-separated hex pairs), which ignores the RFC 7042 documentation
-# range 00:00:5E:00:53:xx.
+# built-in check for a MAC address (six hex pairs separated by colons or by dashes), which ignores the RFC 7042
+# documentation range 00:00:5E:00:53:xx (and 00-00-5E-00-53-xx). A UTF-8 BOM in the list is ignored; CRLF line endings work.
 # With no list (CI, a fresh clone) the audit has nothing to look for: it runs its positive control and exits 0,
-# saying so. A LAN_NAMES_FILE that is set but unreadable is an error (exit 2), never a silent pass.
+# saying so. A list that exists but cannot be used (a LAN_NAMES_FILE that is not a readable regular file, a dangling
+# or unreadable `.lan-names.local`, a directory in its place) is an error (exit 2), never a silent pass.
 #
 # Prints "NAME file:line" only, never the matched text. Exit 0 clean (or no list), 1 findings, 2 environment.
 # Known misses: a name split by a line break, written with a homoglyph or built by concatenation; binary files;
@@ -19,8 +20,13 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
 ROOT=${LAN_AUDIT_ROOT:-$(cd "$HERE/.." && pwd)}
 cd "$ROOT" || exit 2
 list=${LAN_NAMES_FILE:-$ROOT/.lan-names.local}
-if [ -n "${LAN_NAMES_FILE:-}" ] && [ ! -r "$LAN_NAMES_FILE" ]; then
-  echo "lan-names: cannot read LAN_NAMES_FILE" >&2; exit 2
+if [ -n "${LAN_NAMES_FILE:-}" ] && { [ ! -f "$LAN_NAMES_FILE" ] || [ ! -r "$LAN_NAMES_FILE" ]; }; then
+  echo "lan-names: LAN_NAMES_FILE is not a readable file" >&2; exit 2
+fi
+# the default list: absent is "no list"; present (a link, even a dangling one, or anything else) but not a readable
+# regular file is an error
+if [ -z "${LAN_NAMES_FILE:-}" ] && { [ -e "$list" ] || [ -L "$list" ]; } && { [ ! -f "$list" ] || [ ! -r "$list" ]; }; then
+  echo "lan-names: $(basename "$list") exists but is not a readable file" >&2; exit 2
 fi
 EXC=(':!tools/lan-name-audit.sh' ':!tools/test-lan-name-audit.sh')
 
@@ -33,8 +39,10 @@ trap 'rm -rf "$ctl"' EXIT
 if [ ! -r "$list" ]; then
   echo "lan-names: no pattern list ($(basename "$list")): nothing to look for (control passed)"; exit 0
 fi
-pats=$(grep -vE '^[[:space:]]*(#|$|@mac[[:space:]]*$)' "$list")
-mac=0; grep -qE '^[[:space:]]*@mac[[:space:]]*$' "$list" && mac=1
+# the list as text: a leading UTF-8 BOM removed (it would blind the first pattern); CRLF endings are read as they are
+ltxt=$(sed -e '1s/^\xEF\xBB\xBF//' "$list")
+pats=$(grep -vE '^[[:space:]]*(#|$|@mac[[:space:]]*$)' <<<"$ltxt")
+mac=0; grep -qE '^[[:space:]]*@mac[[:space:]]*$' <<<"$ltxt" && mac=1
 if [ -z "$pats" ] && [ "$mac" -eq 0 ]; then
   echo "lan-names: the pattern list is empty: nothing to look for (control passed)"; exit 0
 fi
@@ -47,8 +55,8 @@ if [ -n "$pats" ]; then
   out=$(printf '%s\n' "$g" | cut -d: -f1,2)
 fi
 if [ "$mac" -eq 1 ]; then
-  g=$(gg -InEo -e '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' -- . "${EXC[@]}") || { echo "lan-names: git grep failed on the MAC check: nothing was checked" >&2; exit 2; }
-  out=$(printf '%s\n%s\n' "$out" "$(printf '%s\n' "$g" | grep -viE ':00:00:5e:00:53:[0-9a-f]{2}$' | cut -d: -f1,2)")
+  g=$(gg -InEo -e '([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}' -- . "${EXC[@]}") || { echo "lan-names: git grep failed on the MAC check: nothing was checked" >&2; exit 2; }
+  out=$(printf '%s\n%s\n' "$out" "$(printf '%s\n' "$g" | grep -viE '[:-]00[:-]00[:-]5e[:-]00[:-]53[:-][0-9a-f]{2}$' | cut -d: -f1,2)")
 fi
 out=$(printf '%s\n' "$out" | grep -v '^$' | sort -u)
 [ -z "$out" ] && { echo "lan-names: no listed name in a tracked file"; exit 0; }

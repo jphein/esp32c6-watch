@@ -33,7 +33,7 @@
 # Flow (see docs/ota-deploy.md "Push OTA"):
 #   1. Stamp OTA_BUILD=<unix-seconds> into .cargo/config.toml [env] (gitignored)
 #      so the new image carries its own build id (the watch's monotonicity gate).
-#   2. fambuild build --release --bin esp32c6-watch   (builds on the build host)
+#   2. remotebuild build --release --bin esp32c6-watch   (builds on the build host)
 #   3. Fetch the ELF from the build host, espflash save-image -> watch.bin (app image).
 #   4. scp watch.bin the proxy host:/home/jp/watch-ota/watch.bin  (the OTA HTTP server).
 #   5. mosquitto_pub a RETAINED announce `OTA|<epoch>|<OTA_URL>` to
@@ -136,7 +136,7 @@ else
     fi
     echo "ota_push: stamped OTA_BUILD=$EPOCH"
 
-    # 2. Build on the build host (fambuild syncs this worktree incl. .cargo/config.toml).
+    # 2. Build on the build host (remotebuild syncs this worktree incl. .cargo/config.toml).
     # --features MATTERS AND ITS ABSENCE IS A TRAP. Opt-in features (`story`,
     # `tts`) are OFF by default, so a plain push builds WITHOUT them and the
     # zero-touch OTA then SILENTLY REMOVES a feature the watch was running. That
@@ -147,17 +147,17 @@ else
     # Story app away mid-use.
     if [ -n "$FEATURES" ]; then
         echo "ota_push: building WITH --features $FEATURES"
-        (cd "$ROOT" && fambuild build --release --bin esp32c6-watch --features "$FEATURES")
+        (cd "$ROOT" && remotebuild build --release --bin esp32c6-watch --features "$FEATURES")
     else
         echo "ota_push: building with DEFAULT features (no --features given)"
         echo "ota_push: NOTE if the target watch runs an opt-in feature (story/tts),"
         echo "ota_push:      this push will REMOVE it. Pass --features to keep it."
-        (cd "$ROOT" && fambuild build --release --bin esp32c6-watch)
+        (cd "$ROOT" && remotebuild build --release --bin esp32c6-watch)
     fi
 
-    # 3. ELF -> app image. fambuild keeps target/ on the build host, so fetch the ELF.
+    # 3. ELF -> app image. remotebuild keeps target/ on the build host, so fetch the ELF.
     WORKTREE_NAME="$(basename "$ROOT")"
-    ELF_REMOTE="fambuild/$WORKTREE_NAME/target/riscv32imac-unknown-none-elf/release/esp32c6-watch"
+    ELF_REMOTE="remotebuild/$WORKTREE_NAME/target/riscv32imac-unknown-none-elf/release/esp32c6-watch"
     # Project tmp/, never the workstation's RAM-backed /tmp (JP directive 2026-08-25) —
     # an 80MB ELF was being copied into tmpfs with no cleanup on every push.
     mkdir -p "$(dirname "$0")/../tmp"

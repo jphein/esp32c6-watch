@@ -1,0 +1,112 @@
+[
+ [
+  "comments in the list are patterns",
+  "'^[[:space:]]*(#|$|@mac[[:space:]]*$)'",
+  "'^[[:space:]]*($|@mac[[:space:]]*$)'"
+ ],
+ [
+  "unreadable list is a pass",
+  "echo \"lan-names: LAN_NAMES_FILE is not a readable file\" >&2; exit 2",
+  "echo \"lan-names: LAN_NAMES_FILE is not a readable file\" >&2; exit 0"
+ ],
+ [
+  "doc MAC range not spared",
+  "| grep -viE '[:-]00[:-]00[:-]5e[:-]00[:-]53[:-][0-9a-f]{2}$'",
+  "| cat"
+ ],
+ [
+  "MAC check off",
+  "mac=0; grep -qE",
+  "mac=0; false && grep -qE"
+ ],
+ [
+  "finding exits 0",
+  "while IFS= read -r l; do echo \"NAME $l\"; done <<<\"$out\"\nexit 1",
+  "while IFS= read -r l; do echo \"NAME $l\"; done <<<\"$out\"\nexit 0"
+ ],
+ [
+  "self not excluded",
+  "EXC=(':!tools/lan-name-audit.sh' ':!tools/test-lan-name-audit.sh')",
+  "EXC=()"
+ ],
+ [
+  "empty list scans everything",
+  "if [ -z \"$pats\" ] && [ \"$mac\" -eq 0 ]; then",
+  "if false; then"
+ ],
+ [
+  "git grep error read as clean",
+  "[ \"$rc\" -gt 1 ] && return \"$rc\"; ",
+  ""
+ ],
+ [
+  "pattern error not fatal",
+  "|| { echo \"lan-names: git grep failed on the pattern list (an invalid regex?): nothing was checked\" >&2; exit 2; }",
+  "|| true"
+ ],
+ [
+  "MAC error not fatal",
+  "|| { echo \"lan-names: git grep failed on the MAC check: nothing was checked\" >&2; exit 2; }",
+  "|| true"
+ ],
+ [
+  "control not run",
+  "&& printf 'zzcontrolname\\n' >pat && git grep -InEi -f pat -- . | grep -q . )",
+  "&& true )"
+ ],
+ [
+  "control accepts silence",
+  "git grep -InEi -f pat -- . | grep -q . )",
+  "git grep -InEi -f pat -- . | cat )"
+ ],
+ [
+  "control failure ignored",
+  "|| { echo \"lan-names: positive control failed\" >&2; exit 2; }",
+  "|| true"
+ ],
+ [
+  "case-sensitive match",
+  "gg -InEi -f \"$ctl/pats\"",
+  "gg -InE -f \"$ctl/pats\""
+ ],
+ [
+  "report echoes the line",
+  "out=$(printf '%s\\n' \"$g\" | cut -d: -f1,2)",
+  "out=$(printf '%s\\n' \"$g\" | cut -d: -f1-3)"
+ ],
+ [
+  "LAN_NAMES_FILE directory accepted",
+  "{ [ ! -f \"$LAN_NAMES_FILE\" ] || [ ! -r \"$LAN_NAMES_FILE\" ]; }",
+  "[ ! -r \"$LAN_NAMES_FILE\" ]"
+ ],
+ [
+  "default list check dropped",
+  "if [ -z \"${LAN_NAMES_FILE:-}\" ] && { [ -e \"$list\" ] || [ -L \"$list\" ]; } &&",
+  "if false &&"
+ ],
+ [
+  "dangling default list is no list",
+  "{ [ -e \"$list\" ] || [ -L \"$list\" ]; }",
+  "[ -e \"$list\" ]"
+ ],
+ [
+  "unreadable default list is no list",
+  "{ [ ! -f \"$list\" ] || [ ! -r \"$list\" ]; }",
+  "[ ! -f \"$list\" ]"
+ ],
+ [
+  "BOM kept",
+  "-e '1s/^\\xEF\\xBB\\xBF//' ",
+  ""
+ ],
+ [
+  "dash MAC not matched",
+  "([0-9A-Fa-f]{2}[:-]){5}",
+  "([0-9A-Fa-f]{2}[:]){5}"
+ ],
+ [
+  "dash documentation range not spared",
+  "grep -viE '[:-]00[:-]00[:-]5e[:-]00[:-]53[:-][0-9a-f]{2}$'",
+  "grep -viE ':00:00:5e:00:53:[0-9a-f]{2}$'"
+ ]
+]

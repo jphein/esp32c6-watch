@@ -15,8 +15,8 @@ JP's standing goal: **the watch as a full smol target, all features + parity, on
 4. ~~#36 epic remainder~~ **The pure-services vendoring is COMPLETE** (same night): flood/wire/etx/cfgsched in mesh-flood, ledger L1-L4 in mesh-ledger, the OTA leaf in ota-proto — all host-tested, per-arch-safe. mesh_snake already existed (WorldSnake). App-tier remainder only: cast (needs scene capture — design work) + bard (own epic). mesh-OTA is ON ALL THREE boards (per-arch ed25519, 2e847ac).
 
 ## Live constraints (unchanged unless noted)
-- .cargo/config.toml gitignored (credentials) — never commit; fambuild supplies it to worktrees; preflight fails loudly without it.
-- All firmware builds via fambuild (familiar); S3 arm via tools/build-s3.sh (espup +esp, opt=2 — s/z crash the Xtensa LLVM; the isel family is esp-rs/rust#282, our evidence posted).
+- .cargo/config.toml gitignored (credentials) — never commit; remotebuild supplies it to worktrees; preflight fails loudly without it.
+- All firmware builds via remotebuild (the build host); S3 arm via tools/build-s3.sh (espup +esp, opt=2 — s/z crash the Xtensa LLVM; the isel family is esp-rs/rust#282, our evidence posted).
 - /tmp on the workstation is BANNED for working files (JP directive): project tmp/ (gitignored) or /var/tmp.
 - rust/clock + docs/protocol.md in smol route through the smol-d8 session; land smol-tree changes as PRs, never self-merge.
 - morpheus's branches: never commit to them; the refused: error contract is shared (prefix, not suffix).

@@ -58,10 +58,10 @@ reboots into the new build).
 
 ## Deploy steps (JP runs these)
 
-1. **Build the ELF** on the fambuild host:
+1. **Build the ELF** on the remotebuild host:
 
    ```bash
-   fambuild build --release --bin esp32c6-watch
+   remotebuild build --release --bin esp32c6-watch
    ```
 
    ELF lands at `target/riscv32imac-unknown-none-elf/release/esp32c6-watch`.
