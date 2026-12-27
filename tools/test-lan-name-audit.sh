@@ -67,6 +67,15 @@ chmod +x "$stub/git"
 t="$work/t2"; rm -rf "$t"; mkdir -p "$t"; git -C "$t" init -q; echo "on zzhost" >"$t/a.md"; git -C "$t" add a.md; echo zzhost >"$work/list"
 out=$(PATH="$stub:$PATH" LAN_NAMES_FILE="$work/list" LAN_AUDIT_ROOT="$t" "$AUDIT" 2>&1); rc=$?
 { [ $rc -eq 2 ] && grep -q "positive control" <<<"$out"; } && echo "ok   a matcher that finds nothing in the planted tree stops the run (rc 2)" || { echo "FAIL a blind matcher must stop the run (rc=$rc)"; fail=1; }
+cat >"$stub/git" <<STUB
+#!/usr/bin/env bash
+case " \$* " in *" -InEo "*) exit 2 ;; esac
+exec "$real_git" "\$@"
+STUB
+echo '@mac' >"$work/list2"
+out=$(PATH="$stub:$PATH" LAN_NAMES_FILE="$work/list2" LAN_AUDIT_ROOT="$t" "$AUDIT" 2>&1); rc=$?
+{ [ $rc -eq 2 ] && grep -q "MAC check" <<<"$out"; } && echo "ok   a failing MAC scan is an error, not a pass" || { echo "FAIL a failing MAC scan must stop the run (rc=$rc)"; fail=1; }
+rm -f "$stub/git"
 out=$(LAN_NAMES_FILE="$work/list" LAN_AUDIT_ROOT="$t" "$AUDIT" 2>&1); rc=$?
 { [ $rc -eq 1 ] && grep -q "^NAME a.md:1$" <<<"$out"; } && echo "ok   the same tree with the real git is red" || { echo "FAIL the same tree with the real git is red (rc=$rc)"; fail=1; }
 exit $fail

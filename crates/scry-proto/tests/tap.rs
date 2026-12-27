@@ -95,7 +95,7 @@ fn crc_a_vectors() {
 }
 
 #[test]
-fn ndef_uri_tlv_kaiken() {
+fn ndef_uri_tlv_example() {
     let mut out = [0u8; scry_proto::NDEF_CAP];
     let n = scry_proto::ndef_uri_tlv("https://scry.realm.watch/hostab?k=0123456789ab", &mut out).unwrap();
     assert_eq!(n, 48); // 12 pages

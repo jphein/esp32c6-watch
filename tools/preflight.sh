@@ -91,6 +91,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# The build host is a name the public tree must not hold: it comes from BUILD_HOST or tools/hosts.local.env.
+. tools/hosts-env.sh
+if [[ "$BUILDER" == "fambuild" && -z "${BUILD_HOST:-}" ]]; then
+  echo "preflight: --builder fambuild needs BUILD_HOST (environment or tools/hosts.local.env; see tools/hosts.example.env)" >&2
+  exit 2
+fi
+
 FAILURES=()
 note()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 pass()  { printf '  \033[32mPASS\033[0m  %s\n' "$*"; }

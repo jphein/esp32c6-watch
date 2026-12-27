@@ -38,16 +38,19 @@ mac=0; grep -qE '^[[:space:]]*@mac[[:space:]]*$' "$list" && mac=1
 if [ -z "$pats" ] && [ "$mac" -eq 0 ]; then
   echo "lan-names: the pattern list is empty: nothing to look for (control passed)"; exit 0
 fi
-out=$(
-  { if [ -n "$pats" ]; then
-      printf '%s\n' "$pats" >"$ctl/pats"
-      git grep -InEi -f "$ctl/pats" -- . "${EXC[@]}" | cut -d: -f1,2
-    fi
-    if [ "$mac" -eq 1 ]; then
-      git grep -InEo -e '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' -- . "${EXC[@]}" \
-        | grep -viE ':00:00:5e:00:53:[0-9a-f]{2}$' | cut -d: -f1,2
-    fi
-  } | sort -u)
+# git grep exits 0 (match), 1 (none) or 2+ (error, e.g. a pattern it cannot compile): an error must never read as clean
+gg() { local o rc; o=$(git grep "$@"); rc=$?; [ "$rc" -gt 1 ] && return "$rc"; printf '%s' "$o"; [ -n "$o" ] && printf '\n'; return 0; }
+out=""
+if [ -n "$pats" ]; then
+  printf '%s\n' "$pats" >"$ctl/pats"
+  g=$(gg -InEi -f "$ctl/pats" -- . "${EXC[@]}") || { echo "lan-names: git grep failed on the pattern list (an invalid regex?): nothing was checked" >&2; exit 2; }
+  out=$(printf '%s\n' "$g" | cut -d: -f1,2)
+fi
+if [ "$mac" -eq 1 ]; then
+  g=$(gg -InEo -e '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' -- . "${EXC[@]}") || { echo "lan-names: git grep failed on the MAC check: nothing was checked" >&2; exit 2; }
+  out=$(printf '%s\n%s\n' "$out" "$(printf '%s\n' "$g" | grep -viE ':00:00:5e:00:53:[0-9a-f]{2}$' | cut -d: -f1,2)")
+fi
+out=$(printf '%s\n' "$out" | grep -v '^$' | sort -u)
 [ -z "$out" ] && { echo "lan-names: no listed name in a tracked file"; exit 0; }
 while IFS= read -r l; do echo "NAME $l"; done <<<"$out"
 exit 1

@@ -12,8 +12,13 @@ _hosts_file=${WATCH_HOSTS_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ho
 if [ -r "$_hosts_file" ]; then
   while IFS='=' read -r _k _v; do
     case $_k in ''|'#'*) continue ;; BUILD_HOST|OTA_SSH_HOST|OTA_REMOTE_DIR|BRIDGE_HOST) ;; *) continue ;; esac
-    _v=${_v%\"}; _v=${_v#\"}
+    _v=${_v%$'\r'}; _v=${_v%\"}; _v=${_v#\"}
     [ -n "${!_k:-}" ] || export "$_k=$_v"
   done <"$_hosts_file"
 fi
+# A value that starts with `-` would be read by ssh/scp/rsync as an option (-oProxyCommand=...): refuse it, from the
+# file or the environment, and leave the variable empty so the tool that needs it stops and names it.
+for _k in BUILD_HOST OTA_SSH_HOST OTA_REMOTE_DIR BRIDGE_HOST; do
+  case ${!_k:-} in -*) echo "hosts-env: refusing $_k: a host value may not start with '-'" >&2; export "$_k=" ;; esac
+done
 unset _hosts_file _k _v
