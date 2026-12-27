@@ -7,6 +7,12 @@ scale moves. Only literals that EQUAL a token's value are findings: a size no to
 question, not drift, and is left alone (adding a token for it is a separate decision: every distinct
 font-size embeds its own glyph set in ROM, see the note in theme.slint).
 
+What it reads: every `font-size: <N>px` on a line, wherever on the line it is, after cutting the line at
+the first `//` that is outside a string (so a `/` division earlier on the line does not hide it).
+What it does NOT read, on purpose: a ternary (`font-size: c ? 13px : 14px;`) and any other expression
+(`font-size: Npx * 2`), a size already written as a token, and `/* ... */` block comments (none in ui/).
+Those are design questions or absent, not drift this scan can judge by a literal's value.
+
 Exit 0: none. Exit 1: prints `UNTOKENED <file>:<line> font-size: <N>px  (use Theme.<token>)` per finding.
 Exit 2: the scan could not do its job (no token table, or the positive control failed).
 `--selftest` runs the control and exits.
@@ -18,11 +24,60 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 THEME = ROOT / "ui" / "slint" / "theme.slint"
 TOKEN = re.compile(r"out\s+property\s+<length>\s+(t-[a-z]+)\s*:\s*(\d+)px\s*;")
-LITERAL = re.compile(r"^(?P<pre>[^/]*?)\bfont-size:\s*(?P<n>\d+)px\s*;")
+# `font-size: <N>px` closed by `;` or by the `}` of a one-line element (Slint allows the last `;` to go)
+LITERAL = re.compile(r"\bfont-size:\s*(?P<n>\d+)px\s*(?=[;}])")
 
 
 def tokens(text):
     return {m.group(1): int(m.group(2)) for m in TOKEN.finditer(text)}
+
+
+def code_part(line):
+    """The line up to the first `//` that is outside a double-quoted string (escapes honoured)."""
+    in_str = False
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if in_str:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == "/" and line.startswith("//", i):
+            return line[:i]
+        i += 1
+    return line
+
+
+def scan_line(line):
+    """The `font-size: <N>px` literals on one source line, comments stripped."""
+    return [int(m.group("n")) for m in LITERAL.finditer(code_part(line))]
+
+
+SELFTEST_ROWS = [
+    # (line, expected literals found, why)
+    ("Text { font-size: 13px; }", [13], "plain"),
+    ("Text { x: a / 2; font-size: 13px; }", [13], "a slash earlier on the line (soundlevel.slint's labels)"),
+    ("Text { x: a / b / 2; y: c / 4; font-size: 22px; color: d; }", [22], "several slashes earlier"),
+    ("// font-size: 13px;", [], "a whole-line comment"),
+    ("Text { } // font-size: 13px;", [], "a trailing comment only"),
+    ("Text { font-size: 13px; } // font-size: 22px;", [13], "a literal, then a comment naming another"),
+    ('Text { text: "a//b"; font-size: 13px; }', [13], "// inside a string is not a comment"),
+    ('Text { text: "say \\"//\\" ok"; font-size: 13px; }', [13], "an escaped quote inside the string"),
+    ("Text { font-size: 13px }", [13], "no semicolon before the closing brace"),
+    ("Text { font-size: 14px; Text { font-size: 22px; } }", [14, 22], "two on one line"),
+    ("Text { font-size: cond ? 13px : 14px; }", [], "a ternary is not a literal (documented: not scanned)"),
+    ("Text { font-size: Theme.t-caption; }", [], "a token"),
+]
+
+
+def selftest_rows():
+    bad = [(ln, want, scan_line(ln), why) for ln, want, why in SELFTEST_ROWS if scan_line(ln) != want]
+    for ln, want, got, why in bad:
+        print(f"type-token-audit: selftest row failed ({why}): {ln!r} wanted {want} got {got}", file=sys.stderr)
+    return not bad
 
 
 def audit(files, table):
@@ -33,9 +88,9 @@ def audit(files, table):
     found = []
     for f in files:
         for i, line in enumerate(f.read_text().splitlines(), 1):
-            m = LITERAL.match(line)
-            if m and int(m.group("n")) in by_value:
-                found.append((f, i, int(m.group("n")), by_value[int(m.group("n"))]))
+            for n in scan_line(line):
+                if n in by_value:
+                    found.append((f, i, n, by_value[n]))
     return found
 
 
@@ -55,8 +110,10 @@ def main(argv):
     if len(got) != 1:
         print("type-token-audit: positive control failed (the scan cannot see a literal)", file=sys.stderr)
         return 2
+    if not selftest_rows():
+        return 2
     if "--selftest" in argv:
-        print("type-token-audit: control ok")
+        print(f"type-token-audit: control ok, {len(SELFTEST_ROWS)} rows ok")
         return 0
     files = [p for p in sorted((ROOT / "ui").rglob("*.slint")) if p != THEME]
     bad = audit(files, table)

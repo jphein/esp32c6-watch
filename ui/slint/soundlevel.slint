@@ -163,10 +163,10 @@ export component SoundLevel {
     }
 
     // Scale labels under the bar (-60 / -40 / -20 / 0), centred on each tick.
-    Text { x: root.bar-x - self.width / 2;                    y: root.bar-y + 40px; text: "-60"; color: Theme.dim; font-size: 13px; }
-    Text { x: root.bar-x + root.bar-w * 0.333 - self.width / 2; y: root.bar-y + 40px; text: "-40"; color: Theme.dim; font-size: 13px; }
-    Text { x: root.bar-x + root.bar-w * 0.667 - self.width / 2; y: root.bar-y + 40px; text: "-20"; color: Theme.dim; font-size: 13px; }
-    Text { x: root.bar-x + root.bar-w - self.width / 2;        y: root.bar-y + 40px; text: "0";   color: Theme.dim; font-size: 13px; }
+    Text { x: root.bar-x - self.width / 2;                    y: root.bar-y + 40px; text: "-60"; color: Theme.dim; font-size: Theme.t-caption; }
+    Text { x: root.bar-x + root.bar-w * 0.333 - self.width / 2; y: root.bar-y + 40px; text: "-40"; color: Theme.dim; font-size: Theme.t-caption; }
+    Text { x: root.bar-x + root.bar-w * 0.667 - self.width / 2; y: root.bar-y + 40px; text: "-20"; color: Theme.dim; font-size: Theme.t-caption; }
+    Text { x: root.bar-x + root.bar-w - self.width / 2;        y: root.bar-y + 40px; text: "0";   color: Theme.dim; font-size: Theme.t-caption; }
 
     // Peak-hold numeric readout.
     Text {
