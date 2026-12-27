@@ -78,4 +78,25 @@ out=$(PATH="$stub:$PATH" LAN_NAMES_FILE="$work/list2" LAN_AUDIT_ROOT="$t" "$AUDI
 rm -f "$stub/git"
 out=$(LAN_NAMES_FILE="$work/list" LAN_AUDIT_ROOT="$t" "$AUDIT" 2>&1); rc=$?
 { [ $rc -eq 1 ] && grep -q "^NAME a.md:1$" <<<"$out"; } && echo "ok   the same tree with the real git is red" || { echo "FAIL the same tree with the real git is red (rc=$rc)"; fail=1; }
+# ---- round 2 of #154: dash-separated MACs, and a list that cannot be read must never read as "no list"
+row "@mac flags a dash-separated MAC"         '@mac'          a.md "id 02-aa-bb-cc-dd-ee x" 1
+row "@mac flags an upper-case dash MAC"       '@mac'          a.md "id 02-AA-BB-CC-DD-EE" 1
+row "@mac spares the documentation range written with dashes" '@mac' a.md "id 00-00-5E-00-53-01" 0
+row "@mac spares a five-pair dash string"     '@mac'          a.md "id 02-aa-bb-cc-dd" 0
+row "a list that starts with a UTF-8 BOM still matches its first pattern" $'\xef\xbb\xbfzzhost' a.md "on zzhost" 1
+row "a list with CRLF line endings still matches" $'zzhost\r\nzzdev\r' a.md "on zzdev" 1
+mkt() { rm -rf "$work/t3"; mkdir -p "$work/t3" && git -C "$work/t3" init -q && printf 'on zzhost\n' >"$work/t3/a.md" && git -C "$work/t3" add a.md; }
+mkt; out=$(LAN_NAMES_FILE="$work" LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
+[ $rc -eq 2 ] && echo "ok   a LAN_NAMES_FILE that is a directory is an error" || { echo "FAIL a LAN_NAMES_FILE that is a directory is an error (rc=$rc)"; fail=1; }
+mkt; ln -s "$work/does-not-exist" "$work/t3/.lan-names.local"; out=$(LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
+[ $rc -eq 2 ] && echo "ok   a dangling .lan-names.local symlink is an error, not 'no list'" || { echo "FAIL a dangling default list is an error (rc=$rc)"; fail=1; }
+mkt; mkdir "$work/t3/.lan-names.local"; out=$(LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
+[ $rc -eq 2 ] && echo "ok   a default list that is a directory is an error" || { echo "FAIL a default list that is a directory is an error (rc=$rc)"; fail=1; }
+if [ "$(id -u)" = 0 ]; then echo "ok   unreadable default list: skipped as root"; else
+  mkt; printf 'zzhost\n' >"$work/t3/.lan-names.local"; chmod 000 "$work/t3/.lan-names.local"; out=$(LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
+  chmod 600 "$work/t3/.lan-names.local"
+  [ $rc -eq 2 ] && echo "ok   a default list that exists but cannot be read is an error" || { echo "FAIL an unreadable default list is an error (rc=$rc)"; fail=1; }
+fi
+mkt; printf 'zzhost\n' >"$work/t3/.lan-names.local"; out=$(LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
+[ $rc -eq 1 ] && echo "ok   control: the same default list, readable, finds the name" || { echo "FAIL control: readable default list (rc=$rc)"; fail=1; }
 exit $fail
