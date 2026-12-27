@@ -246,6 +246,16 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
     fail "board constants with no reader: $(grep -c '^UNREAD' <<<"$audit") (tools/board-consts-audit.sh)"
     grep -E '^(UNREAD|UNKNOWN)' <<<"$audit" | head -8 | sed 's/^/        /'
   fi
+
+  # No private-range LAN address in any tracked file (public repo; the real
+  # addresses live in the gitignored .cargo/config.toml). Text scan, no build.
+  note "LAN addresses (tools/lan-addr-audit.sh)"
+  if audit=$(tools/lan-addr-audit.sh 2>&1); then
+    pass "no private-range address in tracked files"
+  else
+    fail "LAN address in a tracked file (tools/lan-addr-audit.sh)"
+    head -8 <<<"$audit" | sed 's/^/        /'
+  fi
 fi
 
 # --- link every feature combination ---------------------------------------
