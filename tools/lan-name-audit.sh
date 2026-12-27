@@ -9,7 +9,8 @@
 # documentation range 00:00:5E:00:53:xx (and 00-00-5E-00-53-xx). A UTF-8 BOM in the list is ignored; CRLF line endings work.
 # With no list (CI, a fresh clone) the audit has nothing to look for: it runs its positive control and exits 0,
 # saying so. A list that exists but cannot be used (a LAN_NAMES_FILE that is not a readable regular file, a dangling
-# or unreadable `.lan-names.local`, a directory in its place) is an error (exit 2), never a silent pass.
+# or unreadable `.lan-names.local`, a directory in its place, a list with no pattern and no @mac) is an error
+# (exit 2), never a silent pass.
 #
 # Prints "NAME file:line" only, never the matched text. Exit 0 clean (or no list), 1 findings, 2 environment.
 # Known misses: a name split by a line break, written with a homoglyph or built by concatenation; binary files;
@@ -43,8 +44,9 @@ fi
 ltxt=$(sed -e '1s/^\xEF\xBB\xBF//' "$list")
 pats=$(grep -vE '^[[:space:]]*(#|$|@mac[[:space:]]*$)' <<<"$ltxt")
 mac=0; grep -qE '^[[:space:]]*@mac[[:space:]]*$' <<<"$ltxt" && mac=1
+# a list that exists but names nothing (only comments or blank lines, a truncated copy) is an error, never a pass
 if [ -z "$pats" ] && [ "$mac" -eq 0 ]; then
-  echo "lan-names: the pattern list is empty: nothing to look for (control passed)"; exit 0
+  echo "lan-names: the pattern list holds no pattern and no @mac: nothing would be checked" >&2; exit 2
 fi
 # git grep exits 0 (match), 1 (none) or 2+ (error, e.g. a pattern it cannot compile): an error must never read as clean
 gg() { local o rc; o=$(git grep "$@"); rc=$?; [ "$rc" -gt 1 ] && return "$rc"; printf '%s' "$o"; [ -n "$o" ] && printf '\n'; return 0; }

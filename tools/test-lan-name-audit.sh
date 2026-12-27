@@ -37,7 +37,11 @@ row "a word boundary spares a longer word"    '\bzzhost\b'    a.md "on zzhostile
 row "a clean tree is green"                   'zzhost'        a.md "nothing here" 0
 row "a comment line in the list is ignored"   $'# zzhost\nzzdev' a.md "see # zzhost here" 0
 row "a blank list line matches nothing"       $'\nzzdev'      a.md "text" 0
-row "an empty list is green with a note"      ''              a.md "on zzhost" 0 "nothing to look for"
+row "an empty list is an error"               ''              a.md "on zzhost" 2 "holds no pattern"
+row "a list of only comments is an error"     $'# zzhost\n# zzdev' a.md "on zzhost" 2 "holds no pattern"
+row "a list of only blank lines is an error"  $'\n  \n'      a.md "on zzhost" 2 "holds no pattern"
+row "a BOM, CRLF, comment-only list is an error" $'\xEF\xBB\xBF# zzhost\r\n\r' a.md "on zzhost" 2 "holds no pattern"
+row "a list of only @mac is not empty"        '@mac'          a.md "nothing here" 0
 row "no list file is green with a note"       -NONE-          a.md "on zzhost" 0 "no pattern list"
 row "a LAN_NAMES_FILE that cannot be read is an error" -UNREADABLE- a.md "x" 2
 row "the report names a file:line, not the text" 'zznet'      sub/b.rs $'zznet' 1
@@ -85,17 +89,18 @@ row "@mac spares the documentation range written with dashes" '@mac' a.md "id 00
 row "@mac spares a five-pair dash string"     '@mac'          a.md "id 02-aa-bb-cc-dd" 0
 row "a list that starts with a UTF-8 BOM still matches its first pattern" $'\xef\xbb\xbfzzhost' a.md "on zzhost" 1
 row "a list with CRLF line endings still matches" $'zzhost\r\nzzdev\r' a.md "on zzdev" 1
+# each must stop for the reason it names: the empty-list exit 2 below it must not stand in for this check
 mkt() { rm -rf "$work/t3"; mkdir -p "$work/t3" && git -C "$work/t3" init -q && printf 'on zzhost\n' >"$work/t3/a.md" && git -C "$work/t3" add a.md; }
 mkt; out=$(LAN_NAMES_FILE="$work" LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
-[ $rc -eq 2 ] && echo "ok   a LAN_NAMES_FILE that is a directory is an error" || { echo "FAIL a LAN_NAMES_FILE that is a directory is an error (rc=$rc)"; fail=1; }
+[ $rc -eq 2 ] && grep -q "not a readable file" <<<"$out" && echo "ok   a LAN_NAMES_FILE that is a directory is an error" || { echo "FAIL a LAN_NAMES_FILE that is a directory is an error (rc=$rc)"; fail=1; }
 mkt; ln -s "$work/does-not-exist" "$work/t3/.lan-names.local"; out=$(LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
-[ $rc -eq 2 ] && echo "ok   a dangling .lan-names.local symlink is an error, not 'no list'" || { echo "FAIL a dangling default list is an error (rc=$rc)"; fail=1; }
+[ $rc -eq 2 ] && grep -q "not a readable file" <<<"$out" && echo "ok   a dangling .lan-names.local symlink is an error, not 'no list'" || { echo "FAIL a dangling default list is an error (rc=$rc)"; fail=1; }
 mkt; mkdir "$work/t3/.lan-names.local"; out=$(LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
-[ $rc -eq 2 ] && echo "ok   a default list that is a directory is an error" || { echo "FAIL a default list that is a directory is an error (rc=$rc)"; fail=1; }
+[ $rc -eq 2 ] && grep -q "not a readable file" <<<"$out" && echo "ok   a default list that is a directory is an error" || { echo "FAIL a default list that is a directory is an error (rc=$rc)"; fail=1; }
 if [ "$(id -u)" = 0 ]; then echo "ok   unreadable default list: skipped as root"; else
   mkt; printf 'zzhost\n' >"$work/t3/.lan-names.local"; chmod 000 "$work/t3/.lan-names.local"; out=$(LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
   chmod 600 "$work/t3/.lan-names.local"
-  [ $rc -eq 2 ] && echo "ok   a default list that exists but cannot be read is an error" || { echo "FAIL an unreadable default list is an error (rc=$rc)"; fail=1; }
+  [ $rc -eq 2 ] && grep -q "not a readable file" <<<"$out" && echo "ok   a default list that exists but cannot be read is an error" || { echo "FAIL an unreadable default list is an error (rc=$rc)"; fail=1; }
 fi
 mkt; printf 'zzhost\n' >"$work/t3/.lan-names.local"; out=$(LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
 [ $rc -eq 1 ] && echo "ok   control: the same default list, readable, finds the name" || { echo "FAIL control: readable default list (rc=$rc)"; fail=1; }

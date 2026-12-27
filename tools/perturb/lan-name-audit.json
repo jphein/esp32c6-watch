@@ -108,5 +108,10 @@
   "dash documentation range not spared",
   "grep -viE '[:-]00[:-]00[:-]5e[:-]00[:-]53[:-][0-9a-f]{2}$'",
   "grep -viE ':00:00:5e:00:53:[0-9a-f]{2}$'"
+ ],
+ [
+  "empty list passes again",
+  "echo \"lan-names: the pattern list holds no pattern and no @mac: nothing would be checked\" >&2; exit 2",
+  "echo \"lan-names: the pattern list holds no pattern and no @mac: nothing would be checked\" >&2; exit 0"
  ]
 ]
