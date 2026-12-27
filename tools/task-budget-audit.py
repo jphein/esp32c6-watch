@@ -11,6 +11,15 @@ raising TASK_BUDGET in this file, in the same diff, with the heap numbers in the
 What it counts: every `#[embassy_executor::task]` or `#[embassy_executor::task(pool_size = N)]` in src/**/*.rs
 that is not inside a `//` comment (a pool of N counts N), whatever `#[cfg(..)]` gates it. That is an UPPER
 bound on any one build, deliberately: no build here has every feature, and the budget is set to the sum.
+Fail closed (exit 2, with each line): a line that names the task attribute in a form the counter cannot read
+(an import of `task`, an alias, a leading `::`, a spaced path, `cfg_attr`, a cfg and the attribute on one line,
+arguments split across lines) or a `pool_size` that is not a literal. A task declared that way would be
+counted as 0 and pass quietly; use the plain one-line form instead, or teach this file the new one.
+
+TASK_BUDGET is a SUM across `#[cfg]` gates, not a per-build count: it catches any net addition, but not a task
+moved from one feature's build into another (the sum stays the same while one build grows). A per-feature-set
+count would need the cfg evaluated, which a text scan cannot do.
+
 What it does NOT read: `spawner.spawn` call sites (a task function never spawned costs nothing but is still
 counted), macro-generated tasks, and tasks in crates/ (host-testable crates have no executor).
 
@@ -49,6 +58,36 @@ def tasks_in(text):
     return out
 
 
+# a line that names the task attribute some way ATTR does not parse: an import of it, an alias, a leading
+# `::`, a spaced path, a cfg_attr, a cfg and the attribute on one line, arguments split across lines
+NAMES_TASK = re.compile(r"\bembassy_executor\b[^;]*\btask\b|#\[\s*(?:::\s*)?(?:\w+\s*::\s*)*task\b")
+POOL_LITERAL = re.compile(r"^\s*pool_size\s*=\s*\d+\s*$")
+
+
+def code_part(line):
+    """The line up to its first `//` (a doc comment `///` included)."""
+    return line.split("//", 1)[0]
+
+
+def unparsed_in(text):
+    """[(line number, line)] for each line that declares or names a task in a form this scan cannot count.
+
+    A miss must be loud: the audit exists so that a task cannot be added quietly, and a form it does not read
+    is exactly a quiet way (#65 r1).
+    """
+    out = []
+    for no, raw in enumerate(text.splitlines(), 1):
+        line = code_part(raw)
+        m = ATTR.match(line)
+        if m:
+            args = m.group("args") or ""
+            if "pool_size" in args and not all(POOL_LITERAL.match(a) for a in args.split(",") if "pool_size" in a):
+                out.append((no, raw.strip()))
+        elif NAMES_TASK.search(line):
+            out.append((no, raw.strip()))
+    return out
+
+
 def scan(root):
     found = []
     for p in sorted((root / "src").rglob("*.rs")):
@@ -69,6 +108,26 @@ SELFTEST_ROWS = [
 ]
 
 
+UNPARSED_ROWS = [
+    # (label, text, how many lines must be reported)
+    ("use embassy_executor::task, then a bare #[task]", "use embassy_executor::task;\n#[task]\nasync fn a() {}\n", 2),
+    ("an import list that names task", "use embassy_executor::{task, Spawner};\n", 1),
+    ("an aliased import", "use embassy_executor::task as t;\n#[t]\nasync fn a() {}\n", 1),
+    ("a leading :: path", "#[::embassy_executor::task]\nasync fn a() {}\n", 1),
+    ("a spaced path", "#[embassy_executor :: task]\nasync fn a() {}\n", 1),
+    ("cfg_attr naming the task attribute", '#[cfg_attr(feature = "x", embassy_executor::task)]\nasync fn a() {}\n', 1),
+    ("a cfg and the attribute on one line", '#[cfg(feature = "x")] #[embassy_executor::task]\nasync fn a() {}\n', 1),
+    ("arguments split across lines", "#[embassy_executor::task(\n    pool_size = 2\n)]\nasync fn a() {}\n", 1),
+    ("a pool_size that is not a literal", "#[embassy_executor::task(pool_size = POOL)]\nasync fn a() {}\n", 1),
+    # negative controls: the forms that are parsed, and prose, are NOT reported
+    ("the plain form", "#[embassy_executor::task]\nasync fn a() {}\n", 0),
+    ("a literal pool", "#[embassy_executor::task(pool_size = 3)]\nasync fn a() {}\n", 0),
+    ("a // comment that names the attribute", "// the #[embassy_executor::task] is below\nfn x() {}\n", 0),
+    ("a /// doc line that names it", "/// uses embassy_executor::task\nfn x() {}\n", 0),
+    ("an unrelated embassy_executor import", "use embassy_executor::Spawner;\n", 0),
+]
+
+
 def selftest():
     bad = 0
     for label, text, want in SELFTEST_ROWS:
@@ -76,7 +135,20 @@ def selftest():
         if got != want:
             bad += 1
             print(f"SELFTEST FAIL {label}: got {got}, want {want}")
+    for label, text, want in UNPARSED_ROWS:
+        got = len(unparsed_in(text))
+        if got != want:
+            bad += 1
+            print(f"SELFTEST FAIL unparsed: {label}: reported {got}, want {want}")
     return bad
+
+
+def scan_unparsed(root):
+    out = []
+    for p in sorted((root / "src").rglob("*.rs")):
+        for no, text in unparsed_in(p.read_text(errors="replace")):
+            out.append((str(p.relative_to(root)), no, text))
+    return out
 
 
 def run(root, budget):
@@ -84,6 +156,14 @@ def run(root, budget):
     if not (root / "src").is_dir():
         return 2, "task-budget-audit: no src/ directory"
     found = scan(root)
+    odd = scan_unparsed(root)
+    if odd:
+        lines = [f"UNPARSED {f}:{no}: {text}" for f, no, text in odd]
+        lines.append(
+            "task-budget-audit: a task is declared in a form this scan cannot count; use the plain one-line "
+            "#[embassy_executor::task] (a literal pool_size) or extend tools/task-budget-audit.py (#65)"
+        )
+        return 2, "\n".join(lines)
     if not any(name == "net_stack_task" for _, name, _ in found):
         return 2, "task-budget-audit: positive control failed (net_stack_task not found)"
     total = sum(n for _, _, n in found)
@@ -110,6 +190,10 @@ def tree_selftest():
             ("a tree one over its budget fails with 1", run(r, 2)[0], 1),
             ("no src/ is exit 2", run(r / "nowhere", 9)[0], 2),
         ]
+        (r / "src" / "net" / "deep.rs").write_text(task.format("deep_a") + "use embassy_executor::task as t;\n")
+        rows.append(("a tree with an unparseable task form fails closed (2) even when under budget", run(r, 9)[0], 2))
+        (r / "src" / "net" / "deep.rs").write_text("#[embassy_executor::task(pool_size = POOL)]\nasync fn q() {}\n")
+        rows.append(("a tree with a non-literal pool_size fails closed (2)", run(r, 9)[0], 2))
         (r / "src" / "main.rs").write_text("fn main() {}\n")
         rows.append(("a tree without net_stack_task fails the positive control (2)", run(r, 9)[0], 2))
     for label, got, want in rows:
@@ -123,7 +207,7 @@ def main(argv):
     if selftest() or tree_selftest():
         return 2
     if "--selftest" in argv:
-        print(f"task-budget-audit: {len(SELFTEST_ROWS)} line rows and 4 tree rows pass")
+        print(f"task-budget-audit: {len(SELFTEST_ROWS)} count rows, {len(UNPARSED_ROWS)} unparsed rows and 6 tree rows pass")
         return 0
     rc, msg = run(ROOT, TASK_BUDGET)
     print(msg, file=sys.stderr if rc == 2 else sys.stdout)
