@@ -20,7 +20,7 @@
 //! are smol's values verbatim.
 
 use crate::{
-    encode_otan, gate, verify_signature, window_full_mask, Announce, Reject, CHUNK_PAYLOAD,
+    encode_otan, gate, window_full_mask, Announce, Reject, CHUNK_PAYLOAD,
     OTAN_BITMAP_BYTES, WINDOW_BYTES, WINDOW_CHUNKS,
 };
 
@@ -50,6 +50,14 @@ pub const LEAF_FINALIZE_ACK_WINDOW_MS: u64 = 1_200;
 pub trait ImageSink {
     fn feed_window(&mut self, bytes: &[u8]) -> bool;
     fn finalize(&mut self, size: u32, sha256: &[u8; 32]) -> bool;
+    /// True when the `false` the last `feed_window` / `finalize` returned was a DETERMINISTIC
+    /// refusal of this image (bad magic, wrong chip, overruns the slot, readback SHA mismatch,
+    /// the target-descriptor gate): offering the same build again can only be refused the same way.
+    /// False for a transient failure (flash busy, an I/O error). The default is false, so a sink
+    /// that does not say never makes the leaf remember anything (#124).
+    fn refusal(&self) -> bool {
+        false
+    }
 }
 
 /// What the caller must transmit / do. Mirrors smol's enum; `Complete` hands
@@ -77,6 +85,9 @@ pub enum MetaVerdict {
     /// Verify+gate passed: the caller may allocate the window buffer + open
     /// the sink, then [`LeafSession::arm`].
     Accept { build: u32, size: u32, sha256: [u8; 32] },
+    /// A signed, gate-passing offer of the build this leaf last REFUSED (see
+    /// [`ImageSink::refusal`]): decline it without spending a transfer and a slot erase (#124).
+    Refused { build: u32 },
 }
 
 pub struct LeafSession {
@@ -96,6 +107,8 @@ pub struct LeafSession {
     finalize_wb: u32,
     finalize_acks_sent: u8,
     finalize_build: u32,
+    /// The build last refused on a deterministic ground (#124); kept across discard, cleared by arming another build.
+    refused: Option<u32>,
 }
 
 impl LeafSession {
@@ -117,7 +130,14 @@ impl LeafSession {
             finalize_wb: 0,
             finalize_acks_sent: 0,
             finalize_build: 0,
+            refused: None,
         }
+    }
+
+    /// The build this leaf last refused on a deterministic ground (#124). It survives the
+    /// session ending, and goes when a different build is armed.
+    pub fn refused_build(&self) -> Option<u32> {
+        self.refused
     }
 
     pub fn is_active(&self) -> bool {
@@ -137,7 +157,16 @@ impl LeafSession {
     }
 
     fn discard(&mut self) {
+        let refused = self.refused;
         *self = Self::new();
+        self.refused = refused;
+    }
+
+    /// The sink said no: remember the build when the sink calls the refusal deterministic.
+    fn note_refusal(&mut self, sink: &dyn ImageSink) {
+        if sink.refusal() {
+            self.refused = Some(self.build);
+        }
     }
 
     /// Pure OTAM verdict — no state change, no resources.
@@ -154,13 +183,33 @@ impl LeafSession {
         fresh_floor: u32,
         slot_size: u32,
     ) -> MetaVerdict {
+        self.evaluate_meta_with(
+            &crate::OTA_SIGNING_PUBKEY, target, session, m, sig, my_id, running, fresh_floor, slot_size,
+        )
+    }
+
+    /// [`LeafSession::evaluate_meta`] with the verifying key passed in (production passes the baked
+    /// one; the tests pass a test key, so the Accept and Refused verdicts can be reached).
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_meta_with(
+        &self,
+        pubkey: &[u8; 32],
+        target: u8,
+        session: u16,
+        m: &[u8],
+        sig: &[u8; 64],
+        my_id: u8,
+        running: u32,
+        fresh_floor: u32,
+        slot_size: u32,
+    ) -> MetaVerdict {
         if target != my_id {
             return MetaVerdict::NotForUs;
         }
         if self.active && self.session_id == session {
             return MetaVerdict::Dup;
         }
-        if !verify_signature(m, sig) {
+        if !crate::verify_signature_with(pubkey, m, sig) {
             return MetaVerdict::BadSignature;
         }
         let Some(ann) = Announce::from_signed(m, sig) else {
@@ -168,6 +217,9 @@ impl LeafSession {
         };
         if let Err(why) = gate(ann.build, ann.size, running, fresh_floor, slot_size) {
             return MetaVerdict::Rejected(why);
+        }
+        if self.refused == Some(ann.build) {
+            return MetaVerdict::Refused { build: ann.build };
         }
         MetaVerdict::Accept {
             build: ann.build,
@@ -186,7 +238,9 @@ impl LeafSession {
         src: [u8; 6],
         now: u64,
     ) {
+        let refused = self.refused.filter(|b| *b == build);
         *self = Self::new();
+        self.refused = refused;
         self.active = true;
         self.session_id = session;
         self.build = build;
@@ -272,6 +326,7 @@ impl LeafSession {
         let window_bytes =
             (WINDOW_BYTES as u32).min(self.size - wb * CHUNK_PAYLOAD as u32) as usize;
         if !sink.feed_window(&win_buf[..window_bytes]) {
+            self.note_refusal(&*sink);
             self.discard();
             return LeafAction::Abort;
         }
@@ -297,6 +352,7 @@ impl LeafSession {
             let n = encode_otan(my_id, self.session_id, wb as u16, &zero, out).unwrap_or(0);
             LeafAction::Nak(n)
         } else {
+            self.note_refusal(&*sink);
             self.discard();
             LeafAction::Abort
         }

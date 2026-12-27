@@ -6,7 +6,7 @@
 
 use ota_proto::leaf::{
     ImageSink, LeafAction, LeafSession, MetaVerdict, total_chunks, LEAF_IDLE_NAK_MS,
-    LEAF_PROGRESS_STALL_MS,
+    LEAF_FIRST_CHUNK_GRACE_MS, LEAF_PROGRESS_STALL_MS, LEAF_SESSION_MAX_MS,
 };
 use ota_proto::{parse_ota_frame, OtaFrame, CHUNK_PAYLOAD, WINDOW_BYTES, WINDOW_CHUNKS};
 use sha2::{Digest, Sha256};
@@ -302,4 +302,211 @@ fn a_wrong_key_signature_never_accepts() {
     let sig: [u8; 64] = *attacker.sk.sign(manifest, None);
     // verified against the VICTIM's key (what the leaf would trust): rejected.
     assert!(!verify_signature_with(&*victim.pk, manifest, &sig));
+}
+
+// ---- #124: a deterministic refusal is remembered (the mesh twin of ota_http's LAST_REFUSED_BUILD) ----
+// A sink that can fail a window or the finalize, and says whether the failure was a refusal of THIS image
+// (bad magic, wrong chip, overruns the slot, SHA mismatch, descriptor gate) or a transient one (flash busy,
+// I/O error). Only the first kind may latch; a transient abort must be accepted again on the next offer.
+struct FailingSink {
+    fail_feed: bool,
+    fail_final: bool,
+    refusing: bool,
+}
+impl ImageSink for FailingSink {
+    fn feed_window(&mut self, _b: &[u8]) -> bool {
+        !self.fail_feed
+    }
+    fn finalize(&mut self, _size: u32, _sha: &[u8; 32]) -> bool {
+        !self.fail_final
+    }
+    fn refusal(&self) -> bool {
+        self.refusing
+    }
+}
+
+const TEST_SEED: [u8; 32] = [42u8; 32];
+const RUNNING: u32 = 1_000;
+
+fn signed(build: u32, image: &[u8]) -> (Vec<u8>, [u8; 64]) {
+    let sha: [u8; 32] = Sha256::digest(image).into();
+    let mut hex = String::new();
+    for b in sha {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    let manifest = format!("{build}|{}|{hex}", image.len()).into_bytes();
+    let kp = KeyPair::from_seed(Seed::from_slice(&TEST_SEED).unwrap());
+    let sig: [u8; 64] = *kp.sk.sign(&manifest, None);
+    (manifest, sig)
+}
+
+fn offer(s: &LeafSession, session: u16, build: u32, image: &[u8]) -> MetaVerdict {
+    let kp = KeyPair::from_seed(Seed::from_slice(&TEST_SEED).unwrap());
+    let (m, sig) = signed(build, image);
+    s.evaluate_meta_with(&kp.pk, ME, session, &m, &sig, ME, RUNNING, RUNNING, 1 << 20)
+}
+
+/// Arm a session for `build` over `image`, feed one chunk-sized image, and return the action of its only window.
+fn run_one_window(s: &mut LeafSession, build: u32, image: &[u8], sink: &mut FailingSink) -> LeafAction {
+    let sha: [u8; 32] = Sha256::digest(image).into();
+    s.arm(7, build, image.len() as u32, sha, GW, 1_000);
+    let mut win = vec![0u8; WINDOW_BYTES];
+    let mut out = [0u8; 64];
+    s.on_data(ME, 7, 0, image, GW, ME, 2_000, &mut win, sink, &mut out)
+}
+
+fn img() -> Vec<u8> {
+    (0..CHUNK_PAYLOAD).map(|i| (i % 253) as u8).collect()
+}
+
+#[test]
+fn a_refused_window_latches_its_build_and_the_same_build_is_then_declined() {
+    let image = img();
+    let mut s = LeafSession::new();
+    let mut sink = FailingSink { fail_feed: true, fail_final: false, refusing: true };
+    assert_eq!(run_one_window(&mut s, 1_001, &image, &mut sink), LeafAction::Abort);
+    assert_eq!(s.refused_build(), Some(1_001));
+    assert_eq!(offer(&s, 8, 1_001, &image), MetaVerdict::Refused { build: 1_001 });
+}
+
+#[test]
+fn a_refused_finalize_latches_its_build() {
+    let image = img();
+    let mut s = LeafSession::new();
+    let mut sink = FailingSink { fail_feed: false, fail_final: true, refusing: true };
+    assert_eq!(run_one_window(&mut s, 1_002, &image, &mut sink), LeafAction::Abort);
+    assert_eq!(s.refused_build(), Some(1_002));
+    assert_eq!(offer(&s, 8, 1_002, &image), MetaVerdict::Refused { build: 1_002 });
+}
+
+#[test]
+fn another_build_is_still_accepted_after_a_refusal() {
+    let image = img();
+    let mut s = LeafSession::new();
+    let mut sink = FailingSink { fail_feed: true, fail_final: false, refusing: true };
+    run_one_window(&mut s, 1_001, &image, &mut sink);
+    assert!(matches!(offer(&s, 8, 1_003, &image), MetaVerdict::Accept { build: 1_003, .. }));
+}
+
+#[test]
+fn a_transient_window_failure_does_not_latch_and_the_build_is_accepted_again() {
+    let image = img();
+    let mut s = LeafSession::new();
+    let mut sink = FailingSink { fail_feed: true, fail_final: false, refusing: false };
+    assert_eq!(run_one_window(&mut s, 1_001, &image, &mut sink), LeafAction::Abort);
+    assert_eq!(s.refused_build(), None);
+    assert!(matches!(offer(&s, 8, 1_001, &image), MetaVerdict::Accept { build: 1_001, .. }));
+}
+
+#[test]
+fn a_transient_finalize_failure_does_not_latch() {
+    let image = img();
+    let mut s = LeafSession::new();
+    let mut sink = FailingSink { fail_feed: false, fail_final: true, refusing: false };
+    assert_eq!(run_one_window(&mut s, 1_001, &image, &mut sink), LeafAction::Abort);
+    assert_eq!(s.refused_build(), None);
+    assert!(matches!(offer(&s, 8, 1_001, &image), MetaVerdict::Accept { .. }));
+}
+
+#[test]
+fn a_stall_or_deadline_abort_never_latches() {
+    let image = img();
+    let sha: [u8; 32] = Sha256::digest(&image).into();
+    let mut out = [0u8; 64];
+    // stall: no chunk ever arrives
+    let mut s = LeafSession::new();
+    s.arm(7, 1_001, image.len() as u32, sha, GW, 1_000);
+    assert_eq!(s.tick(ME, 1_000 + LEAF_FIRST_CHUNK_GRACE_MS + 1, &mut out), LeafAction::Abort);
+    assert_eq!(s.refused_build(), None);
+    // deadline: far past the session maximum
+    let mut s = LeafSession::new();
+    s.arm(7, 1_001, image.len() as u32, sha, GW, 1_000);
+    assert_eq!(s.tick(ME, 1_000 + LEAF_SESSION_MAX_MS + 1, &mut out), LeafAction::Abort);
+    assert_eq!(s.refused_build(), None);
+}
+
+#[test]
+fn the_latch_survives_the_session_being_discarded() {
+    let image = img();
+    let mut s = LeafSession::new();
+    let mut sink = FailingSink { fail_feed: true, fail_final: false, refusing: true };
+    run_one_window(&mut s, 1_001, &image, &mut sink);
+    assert!(!s.is_active(), "the session is gone");
+    assert_eq!(s.refused_build(), Some(1_001), "the memory of the refusal is not");
+}
+
+#[test]
+fn arming_a_different_build_clears_the_latch() {
+    let image = img();
+    let sha: [u8; 32] = Sha256::digest(&image).into();
+    let mut s = LeafSession::new();
+    let mut sink = FailingSink { fail_feed: true, fail_final: false, refusing: true };
+    run_one_window(&mut s, 1_001, &image, &mut sink);
+    s.arm(9, 1_004, image.len() as u32, sha, GW, 5_000);
+    assert_eq!(s.refused_build(), None);
+}
+
+#[test]
+fn a_later_refusal_replaces_the_earlier_one() {
+    let image = img();
+    let mut s = LeafSession::new();
+    let mut sink = FailingSink { fail_feed: true, fail_final: false, refusing: true };
+    run_one_window(&mut s, 1_001, &image, &mut sink);
+    run_one_window(&mut s, 1_005, &image, &mut sink);
+    assert_eq!(s.refused_build(), Some(1_005));
+    assert!(matches!(offer(&s, 8, 1_001, &image), MetaVerdict::Accept { .. }), "only the last refusal is kept");
+}
+
+#[test]
+fn a_bad_signature_is_still_a_bad_signature_for_a_latched_build() {
+    let image = img();
+    let mut s = LeafSession::new();
+    let mut sink = FailingSink { fail_feed: true, fail_final: false, refusing: true };
+    run_one_window(&mut s, 1_001, &image, &mut sink);
+    let (m, _good) = signed(1_001, &image);
+    let kp = KeyPair::from_seed(Seed::from_slice(&TEST_SEED).unwrap());
+    assert_eq!(
+        s.evaluate_meta_with(&kp.pk, ME, 8, &m, &[0u8; 64], ME, RUNNING, RUNNING, 1 << 20),
+        MetaVerdict::BadSignature
+    );
+}
+
+#[test]
+fn the_gate_speaks_before_the_latch() {
+    let image = img();
+    let mut s = LeafSession::new();
+    let mut sink = FailingSink { fail_feed: true, fail_final: false, refusing: true };
+    run_one_window(&mut s, 1_001, &image, &mut sink);
+    let kp = KeyPair::from_seed(Seed::from_slice(&TEST_SEED).unwrap());
+    let (m, sig) = signed(1_001, &image);
+    // the running build is now newer than the latched one: anti-rollback rejects it, not the latch
+    assert!(matches!(
+        s.evaluate_meta_with(&kp.pk, ME, 8, &m, &sig, ME, 2_000, 2_000, 1 << 20),
+        MetaVerdict::Rejected(_)
+    ));
+}
+
+#[test]
+fn evaluate_meta_with_the_baked_key_still_refuses_a_zero_signature() {
+    let s = LeafSession::new();
+    assert_eq!(
+        s.evaluate_meta(ME, 1, b"1|2|00", &[0u8; 64], ME, 1, 0, 1 << 20),
+        MetaVerdict::BadSignature
+    );
+}
+
+#[test]
+fn a_sink_that_does_not_say_never_latches() {
+    // VecSink keeps the trait's default `refusal()`: a failed window must not make the leaf remember anything.
+    let image = img();
+    let sha: [u8; 32] = Sha256::digest(&image).into();
+    let mut s = LeafSession::new();
+    s.arm(7, 1_001, image.len() as u32, sha, GW, 1_000);
+    let mut sink = VecSink::new();
+    sink.fail_feed = true;
+    let mut win = vec![0u8; WINDOW_BYTES];
+    let mut out = [0u8; 64];
+    let a = s.on_data(ME, 7, 0, &image, GW, ME, 2_000, &mut win, &mut sink, &mut out);
+    assert_eq!(a, LeafAction::Abort);
+    assert_eq!(s.refused_build(), None);
 }

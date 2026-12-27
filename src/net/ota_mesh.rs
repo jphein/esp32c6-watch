@@ -70,6 +70,8 @@ pub struct MeshImageSink {
     target_sub: AppPartitionSubType,
     written: u32,
     chip_checked: bool,
+    /// The last `false` was a deterministic refusal of this image (#124), not a transient failure.
+    refused: bool,
 }
 
 impl MeshImageSink {
@@ -103,6 +105,7 @@ impl MeshImageSink {
             target_sub: target,
             written: 0,
             chip_checked: false,
+            refused: false,
         })
     }
 
@@ -112,12 +115,17 @@ impl MeshImageSink {
 }
 
 impl ImageSink for MeshImageSink {
+    fn refusal(&self) -> bool {
+        self.refused
+    }
+
     fn feed_window(&mut self, bytes: &[u8]) -> bool {
         if !self.chip_checked {
             // Refuse a wrong-arm image before the FIRST write (morpheus's
             // check, mesh edition): magic, then the chip id at bytes 12..14.
             if bytes.first() != Some(&ESP_IMAGE_MAGIC) {
                 println!("[MESH-OTA] refused: not an esp app image (bad magic)");
+                self.refused = true;
                 return false;
             }
             if bytes.len() >= 14 {
@@ -128,6 +136,7 @@ impl ImageSink for MeshImageSink {
                         img_chip,
                         crate::board::ESP_IMAGE_CHIP_ID
                     );
+                    self.refused = true;
                     return false;
                 }
             }
@@ -135,6 +144,7 @@ impl ImageSink for MeshImageSink {
         }
         if self.written + bytes.len() as u32 > self.target_len {
             println!("[MESH-OTA] refused: image overruns the slot");
+            self.refused = true;
             return false;
         }
         // Sector-per-lock (#75 discipline): 4 KB program per hold, so a
@@ -191,6 +201,7 @@ impl ImageSink for MeshImageSink {
         let digest = hasher.finalize();
         if digest[..] != sha256[..] {
             println!("[MESH-OTA] readback SHA mismatch - discarded (good slot intact)");
+            self.refused = true;
             return false;
         }
         // #518: authentic bytes, but are they FOR this board? Before this
@@ -201,6 +212,7 @@ impl ImageSink for MeshImageSink {
         // transfer and nothing else (good slot intact, same as the sha line).
         if crate::net::target_desc::gate_written_image(&desc_scan).is_err() {
             println!("[MESH-OTA] image unsuitable for this board - discarded (good slot intact)");
+            self.refused = true;
             return false;
         }
         // Stage: otadata flip to the target slot, state New (the bootloader's
@@ -311,6 +323,17 @@ impl MeshOta {
                     }
                     MetaVerdict::Rejected(why) => {
                         println!("[MESH-OTA] OTAM rejected: {why:?}");
+                        None
+                    }
+                    MetaVerdict::Refused { build } => {
+                        // #124: this build was refused on a deterministic ground in an earlier
+                        // session (bad magic, chip, slot size, SHA, descriptor gate); another
+                        // transfer and slot erase would only end the same way. A different build
+                        // clears it; so does a reboot.
+                        println!(
+                            "[MESH-OTA] build {build} declined: refused earlier this boot \
+                             (not retrying the same image)"
+                        );
                         None
                     }
                     _ => None,
