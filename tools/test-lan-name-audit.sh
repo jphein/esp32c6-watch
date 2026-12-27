@@ -42,12 +42,31 @@ row "no list file is green with a note"       -NONE-          a.md "on zzhost" 0
 row "a LAN_NAMES_FILE that cannot be read is an error" -UNREADABLE- a.md "x" 2
 row "the report names a file:line, not the text" 'zznet'      sub/b.rs $'zznet' 1
 row "a name on line 1 of a nested file is red" 'zznet'        sub/dir/c.rs "zznet" 1
-row "@mac flags a real-looking MAC"           '@mac'          a.md "id 98:a3:16:a7:2f:e4 x" 1
-row "@mac flags an upper-case MAC"            '@mac'          a.md "id 98:A3:16:A7:2F:E4" 1
+row "@mac flags a real-looking MAC"           '@mac'          a.md "id 02:aa:bb:cc:dd:ee x" 1
+row "@mac flags an upper-case MAC"            '@mac'          a.md "id 02:AA:BB:CC:DD:EE" 1
 row "@mac spares the RFC 7042 documentation range" '@mac'     a.md "id 00:00:5E:00:53:01" 0
-row "@mac spares a five-pair string"          '@mac'          a.md "id 98:a3:16:a7:2f" 0
+row "@mac spares a five-pair string"          '@mac'          a.md "id 02:aa:bb:cc:dd" 0
 row "@mac with another pattern: both work"    $'@mac\nzzone'  a.md "on zzone" 1
 row "the audit script itself is not scanned"  'zzhost'        tools/lan-name-audit.sh "zzhost" 0
 row "its rows file is not scanned"            'zzhost'        tools/test-lan-name-audit.sh "zzhost" 0
 row "a pattern that matches nothing is green" 'zznever'       a.md "on zzhost" 0
+# a pattern git grep cannot compile must fail the run, never read as "no listed name"
+row "an invalid regex in the list is an error, not a pass"   '[zzhost'        a.md "on zzhost" 2 "git grep"
+row "an invalid regex after a good one is an error too"       $'zzdev\n(zzhost' a.md "on zzdev" 2 "git grep"
+row "an invalid regex with @mac is an error"                  $'@mac\n[zzhost'  a.md "x" 2 "git grep"
+row "a valid regex with brackets still works"                 '[z]zhost'        a.md "on zzhost" 1
+# the positive control: a git whose grep finds nothing in the planted tree must stop the run
+stub="$work/stubbin"; mkdir -p "$stub"
+real_git=$(command -v git)
+cat >"$stub/git" <<STUB
+#!/usr/bin/env bash
+[ "\${1:-}" = grep ] && exit 1
+exec "$real_git" "\$@"
+STUB
+chmod +x "$stub/git"
+t="$work/t2"; rm -rf "$t"; mkdir -p "$t"; git -C "$t" init -q; echo "on zzhost" >"$t/a.md"; git -C "$t" add a.md; echo zzhost >"$work/list"
+out=$(PATH="$stub:$PATH" LAN_NAMES_FILE="$work/list" LAN_AUDIT_ROOT="$t" "$AUDIT" 2>&1); rc=$?
+{ [ $rc -eq 2 ] && grep -q "positive control" <<<"$out"; } && echo "ok   a matcher that finds nothing in the planted tree stops the run (rc 2)" || { echo "FAIL a blind matcher must stop the run (rc=$rc)"; fail=1; }
+out=$(LAN_NAMES_FILE="$work/list" LAN_AUDIT_ROOT="$t" "$AUDIT" 2>&1); rc=$?
+{ [ $rc -eq 1 ] && grep -q "^NAME a.md:1$" <<<"$out"; } && echo "ok   the same tree with the real git is red" || { echo "FAIL the same tree with the real git is red (rc=$rc)"; fail=1; }
 exit $fail
