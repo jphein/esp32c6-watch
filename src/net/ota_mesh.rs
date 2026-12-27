@@ -44,7 +44,7 @@ use sha2::{Digest, Sha256};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use ota_proto::leaf::{ImageSink, LeafAction, LeafSession, MetaVerdict};
+use ota_proto::leaf::{ImageSink, LeafAction, LeafSession, MetaVerdict, RefusalGround};
 use ota_proto::{OtaFrame, WINDOW_BYTES};
 
 /// The esp-idf app-image magic (first byte of every valid image).
@@ -70,8 +70,9 @@ pub struct MeshImageSink {
     target_sub: AppPartitionSubType,
     written: u32,
     chip_checked: bool,
-    /// The last `false` was a deterministic refusal of this image (#124), not a transient failure.
-    refused: bool,
+    /// Why the last `false` refused this image (#124), `None` for a transient failure. The leaf, not this
+    /// sink, decides which grounds may latch (`RefusalGround::latches`, #130 r1).
+    refused: Option<RefusalGround>,
 }
 
 impl MeshImageSink {
@@ -105,7 +106,7 @@ impl MeshImageSink {
             target_sub: target,
             written: 0,
             chip_checked: false,
-            refused: false,
+            refused: None,
         })
     }
 
@@ -115,7 +116,7 @@ impl MeshImageSink {
 }
 
 impl ImageSink for MeshImageSink {
-    fn refusal(&self) -> bool {
+    fn refusal(&self) -> Option<RefusalGround> {
         self.refused
     }
 
@@ -125,7 +126,7 @@ impl ImageSink for MeshImageSink {
             // check, mesh edition): magic, then the chip id at bytes 12..14.
             if bytes.first() != Some(&ESP_IMAGE_MAGIC) {
                 println!("[MESH-OTA] refused: not an esp app image (bad magic)");
-                self.refused = true;
+                self.refused = Some(RefusalGround::BadMagic);
                 return false;
             }
             if bytes.len() >= 14 {
@@ -136,7 +137,7 @@ impl ImageSink for MeshImageSink {
                         img_chip,
                         crate::board::ESP_IMAGE_CHIP_ID
                     );
-                    self.refused = true;
+                    self.refused = Some(RefusalGround::WrongChip);
                     return false;
                 }
             }
@@ -144,7 +145,7 @@ impl ImageSink for MeshImageSink {
         }
         if self.written + bytes.len() as u32 > self.target_len {
             println!("[MESH-OTA] refused: image overruns the slot");
-            self.refused = true;
+            self.refused = Some(RefusalGround::Overrun);
             return false;
         }
         // Sector-per-lock (#75 discipline): 4 KB program per hold, so a
@@ -201,7 +202,7 @@ impl ImageSink for MeshImageSink {
         let digest = hasher.finalize();
         if digest[..] != sha256[..] {
             println!("[MESH-OTA] readback SHA mismatch - discarded (good slot intact)");
-            self.refused = true;
+            self.refused = Some(RefusalGround::ShaMismatch);
             return false;
         }
         // #518: authentic bytes, but are they FOR this board? Before this
@@ -212,7 +213,7 @@ impl ImageSink for MeshImageSink {
         // transfer and nothing else (good slot intact, same as the sha line).
         if crate::net::target_desc::gate_written_image(&desc_scan).is_err() {
             println!("[MESH-OTA] image unsuitable for this board - discarded (good slot intact)");
-            self.refused = true;
+            self.refused = Some(RefusalGround::DescriptorGate);
             return false;
         }
         // Stage: otadata flip to the target slot, state New (the bootloader's
@@ -326,10 +327,11 @@ impl MeshOta {
                         None
                     }
                     MetaVerdict::Refused { build } => {
-                        // #124: this build was refused on a deterministic ground in an earlier
-                        // session (bad magic, chip, slot size, SHA, descriptor gate); another
-                        // transfer and slot erase would only end the same way. A different build
-                        // clears it; so does a reboot.
+                        // #124: this image was refused in an earlier session on a ground judged on
+                        // signed or SHA-verified data (slot size, descriptor gate after the SHA
+                        // matched); another transfer and slot erase would end the same way. A
+                        // different build or image clears it; so does a reboot. Magic, chip and SHA
+                        // refusals never latch (unsigned bytes), #130.
                         println!(
                             "[MESH-OTA] build {build} declined: refused earlier this boot \
                              (not retrying the same image)"

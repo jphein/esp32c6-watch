@@ -2213,6 +2213,7 @@ dependencies = [
 name = "esp32c6-watch"
 version = "0.12.1"
 dependencies = [
+ "aod-shift",
  "bard-core",
  "cast-core",
  "climate-model",

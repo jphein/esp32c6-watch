@@ -50,13 +50,40 @@ pub const LEAF_FINALIZE_ACK_WINDOW_MS: u64 = 1_200;
 pub trait ImageSink {
     fn feed_window(&mut self, bytes: &[u8]) -> bool;
     fn finalize(&mut self, size: u32, sha256: &[u8; 32]) -> bool;
-    /// True when the `false` the last `feed_window` / `finalize` returned was a DETERMINISTIC
-    /// refusal of this image (bad magic, wrong chip, overruns the slot, readback SHA mismatch,
-    /// the target-descriptor gate): offering the same build again can only be refused the same way.
-    /// False for a transient failure (flash busy, an I/O error). The default is false, so a sink
-    /// that does not say never makes the leaf remember anything (#124).
-    fn refusal(&self) -> bool {
-        false
+    /// The ground of the last `false` from `feed_window` / `finalize`, when the sink refused THIS image
+    /// (as opposed to failing transiently: flash busy, an I/O error). `None` for a transient failure
+    /// and the default, so a sink that does not say never makes the leaf remember anything. Whether the
+    /// ground may latch is [`RefusalGround::latches`], decided here and host-tested, not by the sink.
+    fn refusal(&self) -> Option<RefusalGround> {
+        None
+    }
+}
+
+/// Why a sink refused an image (#124, #130 r1). Only the OTAM is signed; the chunks are not, and the
+/// gateway MAC check can be spoofed. So a refusal may pin its build only when it was judged on data the
+/// signed manifest vouches for: [`RefusalGround::latches`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalGround {
+    /// The first window does not start with an app-image magic byte (judged on received bytes).
+    BadMagic,
+    /// The image header names another chip (judged on received bytes).
+    WrongChip,
+    /// The image is longer than the slot (judged on the signed size).
+    Overrun,
+    /// The readback SHA-256 differs from the manifest's (a corrupted or injected chunk of a genuine
+    /// build looks exactly like this).
+    ShaMismatch,
+    /// The target-descriptor gate said no; it runs only after the readback SHA matched the signed
+    /// manifest, so the bytes it judged are the signed image.
+    DescriptorGate,
+}
+
+impl RefusalGround {
+    /// Whether a refusal on this ground may be remembered. A ground judged on received (unsigned)
+    /// bytes must never pin a build: one flipped byte would then keep a genuine build out until a
+    /// reboot or a newer build.
+    pub const fn latches(self) -> bool {
+        matches!(self, RefusalGround::Overrun | RefusalGround::DescriptorGate)
     }
 }
 
@@ -107,8 +134,9 @@ pub struct LeafSession {
     finalize_wb: u32,
     finalize_acks_sent: u8,
     finalize_build: u32,
-    /// The build last refused on a deterministic ground (#124); kept across discard, cleared by arming another build.
-    refused: Option<u32>,
+    /// The (build, sha256) last refused on a vouched-for ground (#124, #130); kept across discard, kept by
+    /// `arm` only for the same build AND image.
+    refused: Option<(u32, [u8; 32])>,
 }
 
 impl LeafSession {
@@ -134,9 +162,15 @@ impl LeafSession {
         }
     }
 
-    /// The build this leaf last refused on a deterministic ground (#124). It survives the
+    /// The build of the image this leaf last refused on a vouched-for ground (#124, #130). It survives the
     /// session ending, and goes when a different build is armed.
     pub fn refused_build(&self) -> Option<u32> {
+        self.refused.map(|(b, _)| b)
+    }
+
+    /// The (build, sha256) of the image last refused on a vouched-for ground (#130 r1): a re-signed
+    /// image with the same build number has another sha256 and is not held back.
+    pub fn refused_image(&self) -> Option<(u32, [u8; 32])> {
         self.refused
     }
 
@@ -164,8 +198,10 @@ impl LeafSession {
 
     /// The sink said no: remember the build when the sink calls the refusal deterministic.
     fn note_refusal(&mut self, sink: &dyn ImageSink) {
-        if sink.refusal() {
-            self.refused = Some(self.build);
+        if let Some(g) = sink.refusal() {
+            if g.latches() {
+                self.refused = Some((self.build, self.sha256));
+            }
         }
     }
 
@@ -218,7 +254,7 @@ impl LeafSession {
         if let Err(why) = gate(ann.build, ann.size, running, fresh_floor, slot_size) {
             return MetaVerdict::Rejected(why);
         }
-        if self.refused == Some(ann.build) {
+        if self.refused == Some((ann.build, ann.sha256)) {
             return MetaVerdict::Refused { build: ann.build };
         }
         MetaVerdict::Accept {
@@ -238,7 +274,7 @@ impl LeafSession {
         src: [u8; 6],
         now: u64,
     ) {
-        let refused = self.refused.filter(|b| *b == build);
+        let refused = self.refused.filter(|(b, s)| *b == build && *s == sha256);
         *self = Self::new();
         self.refused = refused;
         self.active = true;
