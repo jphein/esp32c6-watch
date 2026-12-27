@@ -155,11 +155,11 @@ fn stamp_build_sigil() {
         }
     }
 
-    // fambuild (JP's standard build path since 2026-07-29) rsyncs the worktree to
+    // the remote build wrapper (the standard build path since 2026-07-29) rsyncs the worktree to
     // familiar EXCLUDING `/.git`, so git is unavailable at the far end and every
     // remote build would stamp `no-git` — silently defeating the whole mechanism
     // on the path that produces most images. So an externally computed hash wins:
-    // fambuild runs `tools/build_hash.sh` on katana, where git exists, and exports
+    // The remote build wrapper runs `tools/build_hash.sh` on the workstation, where git exists, and exports
     // the result.
     println!("cargo:rerun-if-env-changed=WATCH_BUILD_HASH");
     if let Ok(ext) = std::env::var("WATCH_BUILD_HASH") {
@@ -190,7 +190,7 @@ fn stamp_build_sigil() {
             // it would otherwise be invisible to this hash. And the diff TEXT is
             // sensitive to the invoking user's git config (`diff.external`,
             // textconv, algorithm), which would make "same sources -> same name"
-            // a per-host property — this builds on both katana and familiar.
+            // a per-host property — this builds on both the workstation and the remote build host.
             // `--untracked-files=all` lists files inside untracked directories
             // rather than just the directory name.
             let status = git(&["status", "--porcelain=v1", "--untracked-files=all"])

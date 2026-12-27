@@ -41,7 +41,7 @@ pub static BATTERY_PERCENT: AtomicU8 = AtomicU8::new(0);
 pub static BLE_START_REQUEST: AtomicBool = AtomicBool::new(false);
 
 /// Advertised device name: the per-device sigil (#34), e.g.
-/// "eldritch-lantern" — was a fleet-shared "Rust Watch", which made the two
+/// "arcane-aegis" — was a fleet-shared "Rust Watch", which made the two
 /// watches indistinguishable in any scanner. `&'static` because the sigil
 /// identity lives in a `static` (LazyLock over the efuse MAC).
 fn device_name() -> &'static str {
@@ -52,7 +52,7 @@ fn device_name() -> &'static str {
 /// derived from the factory efuse base MAC — the same address on every boot,
 /// so HA/Bermuda room-tracking registrations survive reboots and OTAs.
 ///
-/// Replaces a HARDCODED fleet-shared constant (`C6:83:1E:E3:5A:42`), which was
+/// Replaces a HARDCODED fleet-shared constant, which was
 /// worse than per-boot random: both watches advertised the SAME address, so a
 /// scanner tracking one watch could silently follow the other.
 ///
@@ -61,9 +61,8 @@ fn device_name() -> &'static str {
 ///   `0b11` (the BLE static-random requirement, Core Spec Vol 6 Part B §1.3):
 ///     `addr[0] = mac[0] | 0xC0`, `addr[1..6] = mac[1..6]` (MSB-first).
 ///   trouble's `Address::random` takes the bytes LSB-first, hence the reversal
-///   below (empirically anchored: `[0x42,…,0xc6]` scanned as `C6:83:1E:E3:5A:42`).
-/// Fleet: efuse `98:A3:16:A7:2F:E4` → BLE `D8:A3:16:A7:2F:E4` (eldritch-lantern)
-///        efuse `98:A3:16:A5:A7:F8` → BLE `D8:A3:16:A5:A7:F8` (mythic-throne)
+///   below (empirically anchored on a scan of a known address).
+/// Example: a base MAC whose first byte is `0x00` advertises with first byte `0xC0`, the rest unchanged.
 fn stable_address() -> Address {
     let mac = crate::net::sigil::get().mac; // efuse base MAC, MSB-first
     Address::random([mac[5], mac[4], mac[3], mac[2], mac[1], mac[0] | 0xC0])

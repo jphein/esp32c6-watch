@@ -57,7 +57,7 @@ board-cyd-c5 = [
     "esp-println/esp32c5", "esp-backtrace/esp32c5",
     "mesh-ota",
 ]
-# ES3C28P "Hosyond 2.8in" ESP32-S3 CYD — smol node 162 (eldritch-insignia).
+# ES3C28P "Hosyond 2.8in" ESP32-S3 CYD — smol node 162 (the S3 board).
 # Xtensa: builds ONLY with the espup toolchain (+esp) against
 # xtensa-esp32s3-none-elf, and ONLY at opt-level 2 under fat LTO (opt s/z
 # provoke an LLVM scavenger crash — smol targets/s3-cyd/PORT-SCOPING.md §6.1).
@@ -172,7 +172,7 @@ debug-console = ["dep:embedded-io-async"]
 # **51.2 % used, ~3.07 MB free** (measured 2026-07-29). The stated blocker no
 # longer exists.
 #
-# What it costs now, measured on familiar rather than estimated:
+# What it costs now, measured on the build host rather than estimated:
 #
 #   default      stack gap 80,592   margin +8,912
 #   tts          stack gap 80,264   margin +8,584   <- tts = 328 B of stack
@@ -334,7 +334,7 @@ embedded-graphics-core = "0.4"
 embedded-hal = "1.0"
 embedded-hal-bus = "0.3.0"
 # smol #540 scry station: MFRC522/FM175xx driver (no_std, embedded-hal 1.0). Version adjudicated
-# in metal by the spike build on familiar (mfrc522 0.8.0 · e-h 1.0.0 · e-h-bus 0.3.0 against
+# in metal by the spike build on the build host (mfrc522 0.8.0 · e-h 1.0.0 · e-h-bus 0.3.0 against
 # esp-hal 1.1.2 — labels spike-scry, 2026-09-01).
 mfrc522 = { version = "0.8", optional = true, default-features = false }
 heapless = "0.9"

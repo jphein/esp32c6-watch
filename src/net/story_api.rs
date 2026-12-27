@@ -52,10 +52,10 @@ const _: () =
 ///
 /// One line to change if the daemon moves host.
 ///
-/// **`katana`, not `familiar`** — verified empirically rather than from the spec,
+/// **The workstation, not the build host** — verified empirically rather than from the spec,
 /// which still says `familiar` / `192.0.2.107` (design §9.1). Measured
-/// 2026-07-29: `katana.lan:8093/healthz` answers `ok`, `familiar.lan:8093` does
-/// not, and both `litrpg-daemon` and `litrpg-engine` run on katana. `gatekeeper`
+/// 2026-07-29: `workstation.lan:8093/healthz` answers `ok`, `buildhost.lan:8093` does
+/// not, and both `litrpg-daemon` and `litrpg-engine` run on the workstation. The router
 /// holds static MAC reservations with `dns='1'` for both hosts, so the name
 /// resolves LAN-wide with no server-side work.
 ///
@@ -70,8 +70,8 @@ const DAEMON_HOST: &str = match option_env!("STORY_DAEMON_HOST") {
 ///
 /// Not redundancy for its own sake: a chapter streams for up to 18 minutes, and
 /// losing playback because a resolver blipped would be a worse failure than
-/// having a stale address. `gatekeeper` holds a static MAC reservation for
-/// katana, so the literal is stable by configuration.
+/// having a stale address. The router holds a static MAC reservation for
+/// the workstation, so the literal is stable by configuration.
 ///
 /// Must match [`DAEMON_HOST`]. The design spec's host (§9.1) is **not** serving
 /// the daemon — verified, not assumed.
@@ -97,7 +97,7 @@ pub async fn resolve(stack: Stack<'static>) -> Ipv4Address {
     // — can await indefinitely, and this function runs in the MAIN LOOP. An
     // unbounded await here IS the frozen-watch symptom: UI dead, [LOOP]
     // heartbeat stopped, touch queuing into nothing. Reproduced
-    // deterministically on mythic-throne: open Story during a roam flap and
+    // deterministically on a fleet watch: open Story during a roam flap and
     // the [STORY-TICK] trace stops at this line, forever. Every OTHER await
     // in this module already had a deadline (CONNECT_TIMEOUT / HEAD_TIMEOUT /
     // BODY_READ_TIMEOUT); the resolver was the one naked one. 5 s, then the
@@ -122,7 +122,7 @@ pub fn default_ip() -> Ipv4Address {
     FALLBACK_IP
 }
 
-/// The daemon's port. Verified free on `familiar` before it was chosen.
+/// The daemon's port. Verified free on the build host before it was chosen.
 pub const DAEMON_PORT: u16 = 8093;
 
 /// Response-head scratch, doubling as the body read window.

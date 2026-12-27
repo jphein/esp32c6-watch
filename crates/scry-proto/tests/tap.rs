@@ -10,9 +10,9 @@ fn bound_host() {
 
 #[test]
 fn bound_host_spaced() {
-    // Tolerate whitespace the server might emit: `"host" : "gatekeeper"`.
-    match parse_tap_host("{\"host\" : \"gatekeeper\"}") {
-        TapHost::Bound(h) => assert_eq!(h.as_str(), "gatekeeper"),
+    // Tolerate whitespace the server might emit: `"host" : "routerhost"`.
+    match parse_tap_host("{\"host\" : \"routerhost\"}") {
+        TapHost::Bound(h) => assert_eq!(h.as_str(), "routerhost"),
         other => panic!("got {other:?}"),
     }
 }
@@ -70,10 +70,10 @@ fn be_pixels_short_wire_stops_early() {
 
 #[test]
 fn inscribe_url_peeled() {
-    let body = "{\"host\": \"kaiken\", \"imbued\": true, \"inscribe\": \"https://scry.realm.watch/kaiken?k=bf745a5c0ed3\"}";
+    let body = "{\"host\": \"hostab\", \"imbued\": true, \"inscribe\": \"https://scry.realm.watch/hostab?k=0123456789ab\"}";
     assert_eq!(
         scry_proto::parse_tap_inscribe(body).unwrap().as_str(),
-        "https://scry.realm.watch/kaiken?k=bf745a5c0ed3"
+        "https://scry.realm.watch/hostab?k=0123456789ab"
     );
 }
 
@@ -97,9 +97,9 @@ fn crc_a_vectors() {
 #[test]
 fn ndef_uri_tlv_kaiken() {
     let mut out = [0u8; scry_proto::NDEF_CAP];
-    let n = scry_proto::ndef_uri_tlv("https://scry.realm.watch/kaiken?k=bf745a5c0ed3", &mut out).unwrap();
+    let n = scry_proto::ndef_uri_tlv("https://scry.realm.watch/hostab?k=0123456789ab", &mut out).unwrap();
     assert_eq!(n, 48); // 12 pages
-    let expect = b"\x03\x2b\xd1\x01\x27\x55\x04scry.realm.watch/kaiken?k=bf745a5c0ed3\xfe\x00\x00";
+    let expect = b"\x03\x2b\xd1\x01\x27\x55\x04scry.realm.watch/hostab?k=0123456789ab\xfe\x00\x00";
     assert_eq!(&out[..n], &expect[..]);
 }
 

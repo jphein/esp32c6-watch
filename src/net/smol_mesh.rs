@@ -151,7 +151,7 @@ pub const TICK_MS: u64 = 2000;
 /// Embassy main loop — the loop that renders the UI and reads touch — so one lost
 /// TX completion froze the watch on its last drawn frame with no panic.
 ///
-/// A within-device A/B on mythic-throne settled it. Identical tree, identical
+/// A within-device A/B on a fleet watch settled it. Identical tree, identical
 /// trials, the ONLY difference being these waits, judged by whether the `[LOOP]`
 /// heartbeat appeared at all:
 ///

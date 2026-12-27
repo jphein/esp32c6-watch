@@ -214,7 +214,7 @@ fn the_media_path_matches_the_url_the_daemon_itself_publishes() {
     // `litrpg_core::artifact` owns the `NNNN.pcm` convention server-side, but the
     // watch cannot take that crate as a dependency: it is `no_std` + **alloc**
     // (`pcm_name` returns a `String`), and it lives in a different repository, so
-    // a path dependency would not survive `fambuild`'s rsync of this worktree
+    // a path dependency would not survive the remote build wrapper's rsync of this worktree
     // alone. See the findings file.
     //
     // Rather than trust two copies of `{:04}` to agree, this pins the local
