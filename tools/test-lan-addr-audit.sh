@@ -4,7 +4,8 @@
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 AUDIT="$PWD/tools/lan-addr-audit.sh"
-work=$(mktemp -d "${TMPDIR:-$HOME/.cache}/lan-audit-test.XXXXXX") || exit 2
+base=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}}; mkdir -p "$base" || exit 2
+work=$(mktemp -d "$base/lan-audit-test.XXXXXX") || exit 2
 trap 'rm -rf "$work"' EXIT
 fail=0
 row() {   # row <name> <file> <content> <expect-rc>
@@ -26,6 +27,11 @@ row "172.32 is public, green"         b.md        "at 172.32.0.1" 0
 row "172.15 is public, green"         b.md        "at 172.15.0.1" 0
 row "comma form new(10, ..) is red"   c.rs        "let a = Ipv4Address::new(10, 0, 6, 129);" 1
 row "comma form 192, 168 is red"      c.rs        "let a = Ipv4Addr::new(192, 168, 1, 7);" 1
+row "bare octet array [10, ..] is red"  h.rs   "let ip = [10, 0, 6, 107];" 1
+row "bare octet array [192, 168, ..] is red"  h.rs "f([192, 168, 1, 7], 80)" 1
+row "bare octet array 172.20 is red"  h.rs "f([172, 20, 0, 1])" 1
+row "bare octet array 192.0.2 is green"  h.rs "let ip = [192, 0, 2, 107];" 0
+row "a longer numeric array is green"  i.rs "let span = [10, 11, 12, 13, 14, 15, 16, 17];" 0
 row "RFC 5737 192.0.2 is green"       d.md        "mqtt 192.0.2.10:1883" 0
 row "RFC 5737 comma form is green"    d.rs        "Ipv4Address::new(192, 0, 2, 11)" 0
 row "a version string is green"       e.md        "ota 1.10.0.0.9 and v110.1.2.3" 0

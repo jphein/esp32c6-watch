@@ -9,7 +9,8 @@ set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 RUSTC=$(command -v rustc || echo "$HOME/.cargo/bin/rustc")
 [ -x "$RUSTC" ] || { echo "test-buildcfg-const: no rustc" >&2; exit 2; }
-work=$(mktemp -d "${TMPDIR:-$HOME/.cache}/buildcfg-const.XXXXXX") || exit 2
+base=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}}; mkdir -p "$base" || exit 2
+work=$(mktemp -d "$base/buildcfg-const.XXXXXX") || exit 2
 trap 'rm -rf "$work"' EXIT
 fail=0
 try() {   # try <name> <literal> <expect: ok|err>
