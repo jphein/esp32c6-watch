@@ -165,6 +165,16 @@ mkroot $SIX; cfgset MQTT_BROKER $'[env.MQTT_BROKER]\nforce = true\nvalue = "real
 [ $RC -eq 0 ] && ok "[env.NAME] with force before value: the config decides: green" || bad "sub-table force first: green (rc=$RC)"
 mkroot $SIX; cfgset MQTT_BROKER $'MQTT_BROKER.value = "real-broker.lan"\nMQTT_BROKER.force = true'; run MQTT_BROKER=192.0.2.9
 [ $RC -eq 0 ] && ok "NAME.value with NAME.force = true: the config decides: green" || bad "dotted force: green (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "real-broker.lan", force = truex }'; run MQTT_BROKER=192.0.2.9
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "force = truex is not force: red" || bad "force = truex: red (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER $'[env.MQTT_BROKER]\nvalue = "real-broker.lan"\nforce = false'; run MQTT_BROKER=192.0.2.9
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "[env.NAME] force = false: the process value wins: red" || bad "sub-table force=false: red (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER $'MQTT_BROKER.value = "real-broker.lan"\nMQTT_BROKER.force = false'; run MQTT_BROKER=192.0.2.9
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "NAME.force = false: the process value wins: red" || bad "dotted force=false: red (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "real-broker.lan, force = true, x" }'; run MQTT_BROKER=192.0.2.9
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "force = true written inside the value string is not force: red" || bad "decoy force in a string: red (rc=$RC)"
+mkroot $SIX; sed -i '/^MQTT_BROKER=/d' "$work/r/.cargo/config.toml"; { printf 'env.MQTT_BROKER.value = "real-broker.lan"\nenv.MQTT_BROKER.force = true\n'; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run MQTT_BROKER=192.0.2.9
+[ $RC -eq 0 ] && ok "top-level env.NAME.value with env.NAME.force = true: green" || bad "top-level dotted force: green (rc=$RC)"
 mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "real-broker.lan", force = "true" }'; run MQTT_BROKER=192.0.2.9
 { [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "force = \"true\" (a string) is not force: the process value wins: red" || bad "string force: red (rc=$RC)"
 mkroot $SIX; run MQTT_BROKER=real-broker.lan

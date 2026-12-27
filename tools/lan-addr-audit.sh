@@ -25,6 +25,8 @@
 # fragment, a lookup table ([10, 20, 30, 40]). Put `lan-audit: ok-bytes <reason>` in a comment on that LINE (the reason, three or more characters, is required; a bare marker hides nothing): it hides the
 # hex-integer, hex-array and decimal-array findings of that line only. It does NOT hide a dotted address, spaced
 # dots, dotted hex or a new(...) call on the same line, and it is not read by the multi-line helper.
+# Comments between the elements of a multi-line list (// and # to the end of the line, /* */) are skipped; /* */ is read
+# both ways (nesting, as Rust does, and ending at the first */), and a hit in either counts. Linear in the file size.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2   # the helper next to this script, wherever the cwd is
 cd "${LAN_AUDIT_ROOT:-$HERE/..}" || exit 2

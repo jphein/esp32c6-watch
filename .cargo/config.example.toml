@@ -27,7 +27,10 @@ target = "riscv32imac-unknown-none-elf"
 # (a build without them fails closed). Real addresses stay in .cargo/config.toml.
 # tools/preflight.sh refuses to run while any of the six is unset, empty or still an example value (an address in
 # 192.0.2.0/24, 198.51.100.0/24 or 203.0.113.0/24, or a .example/.invalid/.test host, or example.com/.net/.org; it prints the names, never a value),
-# A variable already set in the process environment wins over this file (Cargo keeps it), and the check reads it first:
-# an example value there is refused even when this file holds a real one. Unset it, or set it to the real value.
+# Cargo's rule, which the check follows: a variable set in the process environment (an empty one too) wins over this
+# file, unless the entry says `force = true`, in which case this file wins. So an empty or example value in the
+# environment is refused even when this file holds a real one: unset it, set it to the real value, or force the entry.
+# Cargo also merges every parent directory's .cargo/config.toml and ~/.cargo/config.toml; the check refuses when
+# one of those defines any of the six names, so define them only here.
 # and build.rs warns for each one in a plain cargo build. LAN_ADDR_EXAMPLES_OK=1 turns the refusal off for CI and
 # example builds; a real firmware build must NOT set it.

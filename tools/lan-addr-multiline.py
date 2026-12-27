@@ -12,6 +12,7 @@ range, that spans more than one line. Never prints the matched text. Run from th
 Exit 0: none. Exit 1: findings on stdout. Exit 2: the self-test failed or git is unusable.
 `--selftest` runs only the self-test (positive and negative controls).
 """
+import bisect
 import re
 import subprocess
 import sys
@@ -22,26 +23,70 @@ EXCLUDE = {
     "tools/test-lan-addr-audit.sh",
     "tools/lan-addr-multiline.py",
 }
-def skip(t, i):
-    """Index of the next token: white space and comments (// and # to end of line, /* block */) are skipped.
-    Returns (index, saw_comment). A comment never hides an address."""
-    seen = False
-    n = len(t)
-    while i < n:
-        c = t[i]
-        if c.isspace():
-            i += 1
-        elif t.startswith("//", i) or c == "#":
-            seen = True
-            k = t.find("\n", i)
-            i = n if k < 0 else k
-        elif t.startswith("/*", i):
-            seen = True
-            k = t.find("*/", i + 2)
-            i = n if k < 0 else k + 2
-        else:
-            break
-    return i, seen
+class Ctx:
+    """One file read one way: `nest` says whether /* */ comments nest (Rust) or end at the first */ (C, Slint).
+    All look-ups are O(log n) (bisect over positions found once) and block ends are memoised, so the whole scan is
+    O(n log n) however many unterminated openers a file holds."""
+
+    def __init__(self, t, nest):
+        self.t, self.nest, self.n = t, nest, len(t)
+        self.nl = [m.start() for m in re.finditer("\n", t)]
+        self.close = [m.start() for m in re.finditer(r"(?=\*/)", t)]      # every */ (overlaps counted)
+        self.open = [m.start() for m in re.finditer(r"(?=/\*)", t)] if nest else []
+        self.memo = {}
+
+    def eol(self, i):
+        k = bisect.bisect_left(self.nl, i)
+        return self.nl[k] if k < len(self.nl) else self.n
+
+    def block_end(self, i):
+        """Index just after the block comment that opens at t[i:i+2]; n if it never closes."""
+        if i in self.memo:
+            return self.memo[i]
+        if not self.nest:
+            k = bisect.bisect_left(self.close, i + 2)
+            end = self.close[k] + 2 if k < len(self.close) else self.n
+            self.memo[i] = end
+            return end
+        stack, pos = [i], i + 2
+        while stack:
+            ko = bisect.bisect_left(self.open, pos)
+            kc = bisect.bisect_left(self.close, pos)
+            o = self.open[ko] if ko < len(self.open) else None
+            c = self.close[kc] if kc < len(self.close) else None
+            if o is None and c is None:
+                for s in stack:
+                    self.memo[s] = self.n
+                return self.memo[i]
+            if c is None or (o is not None and o < c):
+                if o in self.memo:
+                    pos = self.memo[o]
+                else:
+                    stack.append(o)
+                    pos = o + 2
+            else:
+                self.memo[stack.pop()] = c + 2
+                pos = c + 2
+        return self.memo[i]
+
+    def skip(self, i):
+        """Index of the next token: white space and comments (// and # to the end of the line, /* block */) are
+        skipped. Returns (index, saw_comment). A comment never hides an address."""
+        seen = False
+        t, n = self.t, self.n
+        while i < n:
+            c = t[i]
+            if c.isspace():
+                i += 1
+            elif c == "#" or t.startswith("//", i):
+                seen = True
+                i = self.eol(i)
+            elif t.startswith("/*", i):
+                seen = True
+                i = self.block_end(i)
+            else:
+                break
+        return i, seen
 
 
 def number(t, i):
@@ -55,38 +100,44 @@ def private(a, b):
     return a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
 
 
-def match_at(t, i):
+def match_at(x, i):
     """(end, multi) if an exactly-four-number list starting in a private range opens at t[i], else None."""
-    j, c = skip(t, i + 1)
+    t = x.t
+    j, c = x.skip(i + 1)
     vals = []
     for k in range(4):
         j, n = number(t, j)
         if n is None:
             return None
         vals.append(n)
-        j, c2 = skip(t, j)
+        j, c2 = x.skip(j)
         c = c or c2
         if k < 3:
             if j >= len(t) or t[j] != ",":
                 return None
-            j, c2 = skip(t, j + 1)
+            j, c2 = x.skip(j + 1)
             c = c or c2
     if j < len(t) and t[j] == ",":
-        j, c2 = skip(t, j + 1)
+        j, c2 = x.skip(j + 1)
         c = c or c2
     if j >= len(t) or t[j] not in ")]" or not private(vals[0], vals[1]):
         return None
-    return j + 1, ("\n" in t[i:j + 1]) or c
+    k = bisect.bisect_left(x.nl, i)
+    return j + 1, (k < len(x.nl) and x.nl[k] <= j) or c
 
 
 def findings(text):
-    """Line numbers (1-based) of multi-line (or commented) matches."""
-    out = []
-    for m in re.finditer(r"[\(\[]", text):
-        r = match_at(text, m.start())
-        if r and r[1]:
-            out.append(text.count("\n", 0, m.start()) + 1)
-    return out
+    """Line numbers (1-based) of multi-line (or commented) matches. The file is read twice, with /* */ nesting
+    (Rust) and without (C, Slint), and a match in either counts: a comment that nests in one reading and ends early
+    in the other must not hide an address from both."""
+    lines = set()
+    for nest in (True, False):
+        x = Ctx(text, nest)
+        for m in re.finditer(r"[\(\[]", text):
+            r = match_at(x, m.start())
+            if r and r[1]:
+                lines.add(bisect.bisect_left(x.nl, m.start()) + 1)
+    return sorted(lines)
 
 
 def selftest():
