@@ -275,5 +275,66 @@ class T(unittest.TestCase):
         self.assertIn("IsADirectoryError", text)
 
 
+    # ---- round 3 (review): fail-open typos ----
+
+    def test_an_unterminated_opening_quote_is_refused_by_line_number(self):
+        for body in ('"' + OTHER + "\n", OTHER + '"\n', '"\n'):
+            code, text, other = self.raw(self.argv_for(self.img(HOME, OTHER), body))
+            self.assertEqual(code, 2, repr(body))
+            self.assertIn("line 1", text)
+            self.assertNotIn(OTHER, text + other)
+
+    def test_a_value_that_ends_in_a_quote_is_written_wrapped(self):
+        # `a"bc"` is half-quoted; `"a"bc""` is the same value, wrapped
+        code, text = self.run_audit(self.img(HOME, 'pw"bc"d'), '"pw"bc"d"\n')
+        self.assertEqual(code, 1, text)
+
+    def test_a_well_wrapped_entry_after_a_bad_one_names_the_bad_line(self):
+        code, text = self.run_audit(self.img(HOME), OTHER + "\n" + '"' + OTHER_PW + "\n")
+        self.assertEqual(code, 2, text)
+        self.assertIn("line 2", text)
+
+    def argv_for(self, image, deny):
+        ip, dp = self.files(image, deny)
+        return [ip, "--deny-file", dp, "--allow", HOME]
+
+    def test_a_utf16_deny_file_with_one_entry_and_no_line_break_is_refused(self):
+        for enc in ("utf-16", "utf-16-le", "utf-16-be", "utf-32"):
+            code, text, other = self.raw(self.argv_for(self.img(HOME, OTHER), OTHER.encode(enc)))
+            self.assertEqual(code, 2, enc)
+            self.assertIn("encoding", text, enc)
+            self.assertNotIn(OTHER, text + other)
+
+    def test_a_utf16_deny_file_with_line_breaks_is_refused(self):
+        body = (OTHER + "\r\n" + OTHER_PW + "\r\n").encode("utf-16")
+        code, text, other = self.raw(self.argv_for(self.img(HOME, OTHER), body))
+        self.assertEqual(code, 2, text)
+        self.assertIn("encoding", text)
+
+    def test_a_nul_byte_anywhere_in_the_deny_file_is_refused(self):
+        code, text, other = self.raw(self.argv_for(self.img(HOME, OTHER), OTHER.encode() + b"\n" + b"abc\x00defgh\n"))
+        self.assertEqual(code, 2, text)
+        self.assertIn("encoding", text)
+
+    def test_a_utf16_byte_order_mark_alone_is_refused(self):
+        code, text, other = self.raw(self.argv_for(self.img(HOME, OTHER), b"\xff\xfe" + OTHER.encode()))
+        self.assertEqual(code, 2, text)
+        self.assertIn("encoding", text)
+
+    def test_a_utf8_deny_file_with_non_ascii_text_is_still_read(self):
+        code, text = self.run_audit(self.img(HOME, "caf\u00e9-net"), "caf\u00e9-net\n")
+        self.assertEqual(code, 1, text)
+
+    def test_the_summary_counts_the_comment_lines_it_skipped(self):
+        code, text = self.run_audit(self.img(HOME), "# password-typo\n# another\n" + OTHER + "\n")
+        self.assertEqual(code, 0, text)
+        self.assertIn("2 comment lines skipped", text)
+        code, text = self.run_audit(self.img(HOME, OTHER), "# one\n" + OTHER + "\n")
+        self.assertEqual(code, 1, text)
+        self.assertIn("1 comment line skipped", text)
+        code, text = self.run_audit(self.img(HOME), OTHER + "\n")
+        self.assertIn("0 comment lines skipped", text)
+
+
 if __name__ == "__main__":
     unittest.main()
