@@ -16,3 +16,26 @@ target = "riscv32imac-unknown-none-elf"
 # Copy to .cargo/config.toml and add under [env]:
 #   WIFI_SSID="YourNetwork"
 #   WIFI_PASS="YourPassword"
+#   MQTT_BROKER="192.0.2.10:1883"   # the broker leg reachable from the board's own VLAN (tools/provision.py)
+#   MQTT_USER="..."  MQTT_PASS="..."  # from the vault, never committed
+#   OTA_URL="http://192.0.2.10:8000/watch.bin"   # deploy server the watch can reach
+#   SCRY_HOST="192.0.2.10:7787"                  # scry station API (ip:port)
+#   STT_BRIDGE_IP="192.0.2.11"                   # voice STT/TTS bridge, dotted quad
+#   STORY_DAEMON_HOST="story-daemon.example"     # story daemon name (resolved at runtime)
+#   STORY_DAEMON_IP="192.0.2.12"                 # its literal fallback, dotted quad
+# Optional, not an address: FLEET_NODES="12=arcane-aegis,15=blazing-beacon" maps a peer's mesh node id to its sigil so
+# the watch-to-watch ping greets it by name (unset: no peer is known by id). See crates/sigil-id.
+# Unset, each falls back to an RFC 5737 documentation address that routes nowhere
+# (a build without them fails closed). Real addresses stay in .cargo/config.toml.
+# tools/preflight.sh refuses to run while any of the six is unset, empty or still an example value (an address in
+# 192.0.2.0/24, 198.51.100.0/24 or 203.0.113.0/24, or a .example/.invalid/.test host, or example.com/.net/.org; it prints the names, never a value),
+# Cargo's rule, which the check follows: a variable set in the process environment (an empty one too) wins over this
+# file, unless the entry says `force = true`, in which case this file wins. So an empty or example value in the
+# environment is refused even when this file holds a real one: unset it, set it to the real value, or force the entry.
+# Cargo also merges every parent directory's .cargo/config.toml and ~/.cargo/config.toml; the check refuses when
+# one of those defines any of the six names, so define them only here.
+# Write [env] the plain way (NAME = "v", an inline table on one line, NAME.value / NAME.force, [env.NAME]): a quoted key,
+# [env."NAME"], a multi-line value or an `include` key is refused by the check, which cannot read it. Parent configs are
+# looked for above the repo's physical path (symlinks resolved).
+# and build.rs warns for each one in a plain cargo build. LAN_ADDR_EXAMPLES_OK=1 turns the refusal off for CI and
+# example builds; a real firmware build must NOT set it.

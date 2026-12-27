@@ -208,7 +208,7 @@ export component StoryPage {
                 width: parent.width - 56px - 74px;
                 text: ch.title;
                 color: ch.playable ? Theme.ink : Theme.faint;
-                font-size: 17px;
+                font-size: Theme.t-body;
                 overflow: elide;
             }
             Text {
@@ -216,7 +216,7 @@ export component StoryPage {
                 y: 29px;
                 text: ch.duration;
                 color: Theme.dim;
-                font-size: 14px;
+                font-size: Theme.t-label;
             }
             // Audio dot: filled when there is PCM to stream, hollow when the
             // chapter exists as text only.
@@ -239,7 +239,7 @@ export component StoryPage {
         y: root.height - Theme.safe-bottom - 40px;
         width: root.width - 2 * Theme.safe-side;
         height: 34px;
-        spacing: 8px;
+        spacing: Theme.sp2;
         // 438..472 — inside the 478 px safe area.
         Seg { label: "\u{2039} NEWER"; tapped => { root.page-prev(); } }
         Seg { label: "OLDER \u{203a}"; tapped => { root.page-next(); } }
@@ -249,7 +249,7 @@ export component StoryPage {
         y: 418px;
         text: "+" + root.more-count + " more";
         color: Theme.faint;
-        font-size: 13px;
+        font-size: Theme.t-caption;
     }
 
     // ==================== 1 — playback ====================
@@ -363,7 +363,7 @@ export component StoryPage {
         y: 300px;
         text: root.seg-index + " / " + root.seg-count;
         color: Theme.faint;
-        font-size: 14px;
+        font-size: Theme.t-label;
     }
     // ---- end of the changing band -----------------------------------------
 
@@ -374,7 +374,7 @@ export component StoryPage {
         y: 336px;
         text: "highlighting paused (audio priority)";
         color: Theme.faint;
-        font-size: 13px;
+        font-size: Theme.t-caption;
     }
 
     // Stop: the escape hatch. Playback parks the main loop for up to 18 minutes,
@@ -555,7 +555,7 @@ export component StoryPage {
             y: (parent.height - self.height) / 2;
             text: "DIRECTOR NOTE";
             color: Theme.soft;
-            font-size: 14px;
+            font-size: Theme.t-label;
             font-weight: 600;
             letter-spacing: 2px;
         }
@@ -657,7 +657,7 @@ export component StoryPage {
                 vertical-alignment: center;
                 text: tr.label;
                 color: Theme.dim;
-                font-size: 14px;
+                font-size: Theme.t-label;
             }
             Text {
                 x: 108px;
@@ -702,7 +702,7 @@ export component StoryPage {
                     vertical-alignment: center;
                     text: sl.label;
                     color: Theme.dim;
-                    font-size: 14px;
+                    font-size: Theme.t-label;
                 }
                 Text {
                     x: 108px;
@@ -731,6 +731,6 @@ export component StoryPage {
             ? root.appearance-count + "/6 traits known"
             : root.equipped-count + "/11 slots known";
         color: Theme.faint;
-        font-size: 13px;
+        font-size: Theme.t-caption;
     }
 }

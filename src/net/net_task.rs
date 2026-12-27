@@ -97,7 +97,7 @@
 //!   the margin hysteresis prevent ping-pong. Not seamless (~1–3 s drop) but
 //!   it follows you room to room.
 //! - **SSID-agnostic**: it pins strongest-of-whatever-`ssid`-is, so it works
-//!   for `roam`, the `jplovescl` stopgap, or any future network unchanged.
+//!   for `roam`, the stopgap home network, or any future network unchanged.
 //! - esp-radio's `wifi_sta_config_t` has NO FT/MDE fields — it always
 //!   negotiates plain WPA2-PSK (00-0F-AC:2), never FT-PSK. All watch-side; no
 //!   AP/infra config is touched.
@@ -1139,7 +1139,7 @@ fn apply_station_config(controller: &mut WifiController<'static>, st: &mut St) -
 /// *different* BSSIDs on the *same* channel — a per-BSSID view makes that shared
 /// majority invisible. See `mesh_elect`'s module docs.
 ///
-/// SSID-agnostic: whatever `ssid` is (`roam`, `jplovescl`, …), it reports the
+/// SSID-agnostic: whatever `ssid` is (`roam`, the stopgap home network, …), it reports the
 /// channels advertising it.
 async fn scan_channels(
     controller: &mut WifiController<'static>,
@@ -1352,7 +1352,7 @@ async fn attempt_connect(
     }
 }
 
-/// Format a BSSID for logs (`a4:2b:b0:b7:93:2e`).
+/// Format a BSSID for logs (`00:00:5E:00:53:01`).
 fn fmt_bssid(b: &[u8; 6]) -> heapless::String<17> {
     use core::fmt::Write as _;
     let mut s = heapless::String::new();
@@ -1510,7 +1510,7 @@ async fn run_scan(controller: &mut WifiController<'static>, st: &mut St) {
     post_scan_rows(&rows, st.scan_seq, true);
     // #56: esp-radio 0.18's default active dwell is 10-20ms/channel — shorter
     // than a ~100ms beacon interval, so a single sweep routinely MISSES a
-    // present AP (mythic-throne dropped "roam" from most single-pass snapshots
+    // present AP (a fleet watch dropped "roam" from most single-pass snapshots
     // while it was demonstrably reachable). scan_type is pub(crate) with no
     // builder, so we can't lengthen the dwell directly; instead sweep each
     // channel SCAN_PASSES times and merge (strongest RSSI wins) — effectively

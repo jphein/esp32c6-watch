@@ -8,7 +8,7 @@
 #   tools/ota_push.sh --announce-only  # re-announce the already-uploaded image
 #   tools/ota_push.sh --target <sigil> # announce to ONE watch only, via its
 #                                      # per-watch topic watch/<sigil>/ota (#34)
-#                                      # e.g. --target eldritch-lantern
+#                                      # e.g. --target <sigil>
 #                                      # (combines with --announce-only)
 #   tools/ota_push.sh --clear          # REMOVE the retained announce (empty
 #                                      # retained publish). Use before bench
@@ -19,23 +19,23 @@
 #   tools/ota_push.sh --url <url>      # OVERRIDE the announced OTA_URL for this
 #                                      # push. The config's OTA_URL host is a
 #                                      # PER-SEAT reachability bet: the S3-CYD
-#                                      # sits on VLAN8 (iot), from which ubox0's
-#                                      # 10.0.11.11:8000 is FIREWALL-DEAD (the
+#                                      # sits on the lab network (iot), from which the proxy host's
+#                                      # 192.0.2.11:8000 is FIREWALL-DEAD (the
 #                                      # same per-seat trap as the MQTT broker
 #                                      # leg). Announce a URL reachable from the
 #                                      # TARGET watch's VLAN instead — e.g.
-#                                      # http://disks:8087/ota/... (iot->family
+#                                      # http://ota-host:8087/ota/... (between the two seats
 #                                      # is allowed). --url changes only what the
 #                                      # watch is TOLD to fetch; upload the image
 #                                      # to that host yourself (the default
-#                                      # ubox0 upload path assumes the C6 seat).
+#                                      # the proxy host upload path assumes the C6 seat).
 #
 # Flow (see docs/ota-deploy.md "Push OTA"):
 #   1. Stamp OTA_BUILD=<unix-seconds> into .cargo/config.toml [env] (gitignored)
 #      so the new image carries its own build id (the watch's monotonicity gate).
-#   2. fambuild build --release --bin esp32c6-watch   (builds on `familiar`)
-#   3. Fetch the ELF from familiar, espflash save-image -> watch.bin (app image).
-#   4. scp watch.bin ubox0:/home/jp/watch-ota/watch.bin  (the OTA HTTP server).
+#   2. remotebuild build --release --bin esp32c6-watch   (builds on the build host)
+#   3. Fetch the ELF from the build host, espflash save-image -> watch.bin (app image).
+#   4. scp watch.bin the proxy host:/home/jp/watch-ota/watch.bin  (the OTA HTTP server).
 #   5. mosquitto_pub a RETAINED announce `OTA|<epoch>|<OTA_URL>` to
 #      watch/ota/announce — the watch picks it up on its next MQTT window
 #      (boot burst or an open Climate/Energy session) and updates itself.
@@ -60,7 +60,9 @@ OTA_URL="$(cfg_get OTA_URL)"
 BROKER_HOST="${MQTT_BROKER%%:*}"
 BROKER_PORT="${MQTT_BROKER##*:}"
 
-OTA_DEST="ubox0:/home/jp/watch-ota/watch.bin"
+. "$(dirname "$0")/hosts-env.sh"   # OTA_SSH_HOST, OTA_REMOTE_DIR, BUILD_HOST (names no machine; see hosts.example.env)
+OTA_SSH="${OTA_SSH_HOST:?set OTA_SSH_HOST (tools/hosts.example.env)}"
+OTA_DEST="$OTA_SSH:${OTA_REMOTE_DIR:?set OTA_REMOTE_DIR (tools/hosts.example.env)}/watch.bin"
 
 # --- args: --announce-only, --clear, --target <sigil> ------------------------
 ANNOUNCE_ONLY=0
@@ -77,18 +79,18 @@ while [ $# -gt 0 ]; do
         --clear) CLEAR=1 ;;
         --target)
             TARGET="${2:-}"
-            [ -n "$TARGET" ] || { echo "ota_push: --target needs a sigil (e.g. eldritch-lantern)" >&2; exit 2; }
+            [ -n "$TARGET" ] || { echo "ota_push: --target needs a sigil (e.g. <sigil>)" >&2; exit 2; }
             shift ;;
         --url)
             OTA_URL_OVERRIDE="${2:-}"
-            [ -n "$OTA_URL_OVERRIDE" ] || { echo "ota_push: --url needs a URL (e.g. http://disks:8087/ota/watch.bin)" >&2; exit 2; }
+            [ -n "$OTA_URL_OVERRIDE" ] || { echo "ota_push: --url needs a URL (e.g. http://ota-host:8087/ota/watch.bin)" >&2; exit 2; }
             shift ;;
         *) echo "ota_push: unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
 done
 
-# Per-seat OTA_URL override (#s3-cyd VLAN8 firewall trap): the config's OTA_URL
+# Per-seat OTA_URL override (#s3-cyd the lab network firewall trap): the config's OTA_URL
 # is only reachable from the seat it was written for. Announce a URL the TARGET
 # watch's VLAN can actually reach when they differ. Only the ANNOUNCE changes —
 # the image upload (OTA_DEST) is unchanged, so upload to the override host first.
@@ -110,8 +112,8 @@ fi
 if [ "$CLEAR" = 1 ]; then
     # Empty retained publish deletes the retained announce; the firmware's
     # handle_announce treats an empty payload as a retained-clear, not an
-    # announce. (Same ubox0 publish path as below — see that comment.)
-    ssh ubox0 "mosquitto_pub -h '$BROKER_HOST' -p '$BROKER_PORT' \
+    # announce. (Same the proxy host publish path as below — see that comment.)
+    ssh "$OTA_SSH" "mosquitto_pub -h '$BROKER_HOST' -p '$BROKER_PORT' \
         ${MQTT_USER:+-u '$MQTT_USER'} ${MQTT_PASS:+-P '$MQTT_PASS'} \
         -r -n -t '$ANNOUNCE_TOPIC'"
     echo "ota_push: retained announce CLEARED on $ANNOUNCE_TOPIC"
@@ -134,7 +136,7 @@ else
     fi
     echo "ota_push: stamped OTA_BUILD=$EPOCH"
 
-    # 2. Build on familiar (fambuild syncs this worktree incl. .cargo/config.toml).
+    # 2. Build on the build host (remotebuild syncs this worktree incl. .cargo/config.toml).
     # --features MATTERS AND ITS ABSENCE IS A TRAP. Opt-in features (`story`,
     # `tts`) are OFF by default, so a plain push builds WITHOUT them and the
     # zero-touch OTA then SILENTLY REMOVES a feature the watch was running. That
@@ -145,24 +147,24 @@ else
     # Story app away mid-use.
     if [ -n "$FEATURES" ]; then
         echo "ota_push: building WITH --features $FEATURES"
-        (cd "$ROOT" && fambuild build --release --bin esp32c6-watch --features "$FEATURES")
+        (cd "$ROOT" && remotebuild build --release --bin esp32c6-watch --features "$FEATURES")
     else
         echo "ota_push: building with DEFAULT features (no --features given)"
         echo "ota_push: NOTE if the target watch runs an opt-in feature (story/tts),"
         echo "ota_push:      this push will REMOVE it. Pass --features to keep it."
-        (cd "$ROOT" && fambuild build --release --bin esp32c6-watch)
+        (cd "$ROOT" && remotebuild build --release --bin esp32c6-watch)
     fi
 
-    # 3. ELF -> app image. fambuild keeps target/ on familiar, so fetch the ELF.
+    # 3. ELF -> app image. remotebuild keeps target/ on the build host, so fetch the ELF.
     WORKTREE_NAME="$(basename "$ROOT")"
-    ELF_REMOTE="fambuild/$WORKTREE_NAME/target/riscv32imac-unknown-none-elf/release/esp32c6-watch"
-    # Project tmp/, never katana's RAM-backed /tmp (JP directive 2026-08-25) —
+    ELF_REMOTE="remotebuild/$WORKTREE_NAME/target/riscv32imac-unknown-none-elf/release/esp32c6-watch"
+    # Project tmp/, never the workstation's RAM-backed /tmp (JP directive 2026-08-25) —
     # an 80MB ELF was being copied into tmpfs with no cleanup on every push.
     mkdir -p "$(dirname "$0")/../tmp"
     TMP="$(mktemp -d "$(dirname "$0")/../tmp/ota-push-XXXXXX")"
     trap 'rm -rf "$TMP"' EXIT
     trap 'rm -rf "$TMP"' EXIT
-    scp -q "familiar:$ELF_REMOTE" "$TMP/esp32c6-watch.elf"
+    scp -q "${BUILD_HOST:?set BUILD_HOST (tools/hosts.example.env)}:$ELF_REMOTE" "$TMP/esp32c6-watch.elf"
     # espflash may be absent from a non-login shell's PATH; fall back to cargo bin.
     ESPFLASH="$(command -v espflash || echo "$HOME/.cargo/bin/espflash")"
     "$ESPFLASH" save-image --chip esp32c6 --flash-size 16mb --partition-table "$ROOT/partitions.csv" "$TMP/esp32c6-watch.elf" "$TMP/watch.bin"
@@ -256,11 +258,11 @@ fi
 #    combination plus stale otadata self-overwrote the RUNNING slot and
 #    bricked the watch; the booted_partition fix removes the brick, the
 #    surprise self-update remains.)
-#    Published FROM ubox0 (VLAN-11, same subnet as the broker's reachable leg):
-#    publishing from katana (VLAN-6) connects but stalls mid-handshake
-#    ("Keepalive exceeded") — an asymmetric-routing quirk on the katana→VLAN-11
-#    path. ubox0 already hosts the image, so the announce rides the same ssh.
-ssh ubox0 "mosquitto_pub -h '$BROKER_HOST' -p '$BROKER_PORT' \
+#    Published FROM the proxy host (the roam network, same subnet as the broker's reachable leg):
+#    publishing from the workstation (the lab network) connects but stalls mid-handshake
+#    ("Keepalive exceeded") — an asymmetric-routing quirk on the workstation→the roam network
+#    path. the proxy host already hosts the image, so the announce rides the same ssh.
+ssh "$OTA_SSH" "mosquitto_pub -h '$BROKER_HOST' -p '$BROKER_PORT' \
     ${MQTT_USER:+-u '$MQTT_USER'} ${MQTT_PASS:+-P '$MQTT_PASS'} \
     -r -t '$ANNOUNCE_TOPIC' -m 'OTA|$EPOCH|$OTA_URL'"
 echo "ota_push: retained announce published: OTA|$EPOCH|$OTA_URL"

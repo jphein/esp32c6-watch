@@ -57,7 +57,7 @@ board-cyd-c5 = [
     "esp-println/esp32c5", "esp-backtrace/esp32c5",
     "mesh-ota",
 ]
-# ES3C28P "Hosyond 2.8in" ESP32-S3 CYD — smol node 162 (eldritch-insignia).
+# ES3C28P "Hosyond 2.8in" ESP32-S3 CYD — smol node 162 (the S3 board).
 # Xtensa: builds ONLY with the espup toolchain (+esp) against
 # xtensa-esp32s3-none-elf, and ONLY at opt-level 2 under fat LTO (opt s/z
 # provoke an LLVM scavenger crash — smol targets/s3-cyd/PORT-SCOPING.md §6.1).
@@ -172,7 +172,7 @@ debug-console = ["dep:embedded-io-async"]
 # **51.2 % used, ~3.07 MB free** (measured 2026-07-29). The stated blocker no
 # longer exists.
 #
-# What it costs now, measured on familiar rather than estimated:
+# What it costs now, measured on the build host rather than estimated:
 #
 #   default      stack gap 80,592   margin +8,912
 #   tts          stack gap 80,264   margin +8,584   <- tts = 328 B of stack
@@ -305,6 +305,12 @@ esp-backtrace = { version = "0.19.0", features = [
     # `custom_halt` in src/main.rs.
     "custom-halt",
 ] }
+# esp-alloc 0.10.x carries two upstream defects, written up in
+# docs/upstream/esp-alloc-issues.md and filed as esp-rs/esp-hal#6015. Defect 2
+# (dealloc stops at the first empty region slot) is unreachable only while
+# regions fill densely from slot 0 and nothing removes one. Before bumping this
+# pin, or adding a region at runtime, re-read that section and check that the
+# new release still has no region-removal API or sparse registration (#84).
 esp-alloc = "0.10.0"
 embassy-executor = { version = "0.10.0", features = [
     "log",
@@ -328,7 +334,7 @@ embedded-graphics-core = "0.4"
 embedded-hal = "1.0"
 embedded-hal-bus = "0.3.0"
 # smol #540 scry station: MFRC522/FM175xx driver (no_std, embedded-hal 1.0). Version adjudicated
-# in metal by the spike build on familiar (mfrc522 0.8.0 · e-h 1.0.0 · e-h-bus 0.3.0 against
+# in metal by the spike build on the build host (mfrc522 0.8.0 · e-h 1.0.0 · e-h-bus 0.3.0 against
 # esp-hal 1.1.2 — labels spike-scry, 2026-09-01).
 mfrc522 = { version = "0.8", optional = true, default-features = false }
 heapless = "0.9"
@@ -353,11 +359,19 @@ hunt = { path = "crates/hunt" }
 mesh-elect = { path = "crates/mesh-elect" }
 mesh-flood = { path = "crates/mesh-flood" }
 ota-proto = { path = "crates/ota-proto" }
+emote = { path = "crates/emote" }
+echo-safe = { path = "crates/echo-safe" }
+# Flow 4f5a2bf9: compile-time dotted-quad parser for the LAN addresses read from the build env (host-tested).
+build-addr = { path = "crates/build-addr" }
+# #518: the OTA target descriptor codec, verdict and scanner (pure, host-tested).
+target-desc = { path = "crates/target-desc" }
+# #28: the AOD pixel-shift schedule (burn-in guard; pure, host-tested).
+aod-shift = { path = "crates/aod-shift" }
 scry-proto = { path = "crates/scry-proto", optional = true }
 cast-core = { path = "crates/cast-core", optional = true }
 bard-core = { path = "crates/bard-core", optional = true }
 # mesh-OTA readback verify (ota_mesh.rs); same pin as ota-proto's.
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 # #58: pure-logic HA climate parse/encode (oracle-t9 CONFIRMED-CLEAN @5c0d04c) —
 # replaces src/net/climate_model_stub.rs.
 climate-model = { path = "crates/climate-model" }
@@ -393,6 +407,8 @@ slint-build = "1.17.1"
 # its corpus twice and both copies drifted. Zero-dependency and `no_std`, so it
 # builds for the host as a build-dep and for riscv as a normal dep.
 sigil-id = { path = "crates/sigil-id" }
+# Flow 4f5a2bf9: LAN_VARS and the unset-variable warnings build.rs prints.
+build-addr = { path = "crates/build-addr" }
 
 # Vendored fork of Slint's software renderer with ONE local patch: even-grid
 # dirty-region alignment for the CO5300's CASET/RASET window restrictions

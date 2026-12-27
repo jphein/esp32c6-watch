@@ -29,7 +29,7 @@ component WledTile {
             y: (parent.height - self.height) / 2;
             text: root.label;
             color: root.accent;
-            font-size: 22px;
+            font-size: Theme.t-value;
             font-weight: 700;
             letter-spacing: 1px;
         }
@@ -60,7 +60,7 @@ export component WledRemote {
         // On / Off
         HorizontalLayout {
             height: 82px;
-            spacing: 12px;
+            spacing: Theme.sp3;
             WledTile { label: "ON";  accent: Theme.accent; act: 0; fire(a) => { root.emit(a); } }
             WledTile { label: "OFF"; accent: Theme.soft;   act: 1; fire(a) => { root.emit(a); } }
         }
@@ -69,11 +69,11 @@ export component WledRemote {
         Text {
             height: 26px;
             text: "PRESETS";
-            color: Theme.dim; font-size: 13px; letter-spacing: 3px;
+            color: Theme.dim; font-size: Theme.t-caption; letter-spacing: 3px;
         }
         HorizontalLayout {
             height: 74px;
-            spacing: 8px;
+            spacing: Theme.sp2;
             WledTile { label: "1"; accent: Theme.accent2; act: 2; fire(a) => { root.emit(a); } }
             WledTile { label: "2"; accent: Theme.accent2; act: 3; fire(a) => { root.emit(a); } }
             WledTile { label: "3"; accent: Theme.accent2; act: 4; fire(a) => { root.emit(a); } }
@@ -83,7 +83,7 @@ export component WledRemote {
         // Dim - / Dim +
         HorizontalLayout {
             height: 74px;
-            spacing: 12px;
+            spacing: Theme.sp3;
             WledTile { label: "DIM \u{2212}"; accent: Theme.warm; act: 7; fire(a) => { root.emit(a); } }
             WledTile { label: "DIM +";        accent: Theme.warm; act: 6; fire(a) => { root.emit(a); } }
         }
@@ -98,7 +98,7 @@ export component WledRemote {
         y: 466px;
         text: root.status == "" ? "WiZmote \u{00b7} linked remote" : root.status;
         color: root.status == "" ? Theme.faint : Theme.accent;
-        font-size: 14px;
+        font-size: Theme.t-label;
         letter-spacing: 1px;
     }
 }

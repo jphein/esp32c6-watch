@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build-s3.sh — the S3 (board-esp32s3-cyd) arm's build path. The riscv arms use
-# fambuild directly; the Xtensa arm needs three things fambuild doesn't do:
+# remotebuild directly; the Xtensa arm needs three things remotebuild doesn't do:
 #   1. the espup toolchain (+esp) with ~/export-esp.sh sourced (GCC linker
 #      xtensa-esp32s3-elf-gcc must be on PATH — an unsourced shell fails with
 #      "linker not found", which reads like a broken toolchain);
@@ -8,8 +8,8 @@
 #      crash the Xtensa LLVM scavenger under fat LTO (smol targets/s3-cyd/
 #      PORT-SCOPING.md §6.1); 2 links. NEVER change the shared global profile:
 #      every C3/C6/C5 measurement on record depends on it.
-#   3. fetching the xtensa ELF back (fambuild's fetch is hardcoded to the
-#      riscv triple; see the stale-artifact hazard note in fambuild itself).
+#   3. fetching the xtensa ELF back (remotebuild's fetch is hardcoded to the
+#      riscv triple; see the stale-artifact hazard note in remotebuild itself).
 #
 # ✅ RESOLVED (2026-08-26): the full ui/cyd scene builds AND renders on the S3
 # (JP glass-verified "gui looks good"). The LINK-ONLY cropped-C6 fallback this
@@ -31,15 +31,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TRIPLE=xtensa-esp32s3-none-elf
+. tools/hosts-env.sh
+BH="${BUILD_HOST:?set BUILD_HOST (tools/hosts.example.env)}"
 
-# Sync through fambuild's own rsync path (worktree isolation, config fallback,
+# Sync through remotebuild's own rsync path (worktree isolation, config fallback,
 # sigil hash hand-off) by running a no-op check first would double-build; do
 # the same steps it does, minimally:
 HASH="$(bash tools/build_hash.sh 2>/dev/null || echo unknown)"
 rsync -az --delete --mkpath --exclude '/target' --exclude '/.git' --exclude '.claude' \
-    ./ "familiar:fambuild/esp32c6-watch/" >&2
+    ./ "$BH:remotebuild/esp32c6-watch/" >&2
 if [ -f .cargo/config.toml ]; then
-    rsync -az .cargo/config.toml familiar:fambuild/esp32c6-watch/.cargo/config.toml >&2
+    rsync -az .cargo/config.toml "$BH:remotebuild/esp32c6-watch/.cargo/config.toml" >&2
 fi
 
 # The ui/cyd scene builds since the CydBacklightToggle workaround (the
@@ -51,14 +53,14 @@ SCRY_ENV=""
 if [ -n "${SCRY_TOKEN:-}" ]; then SCRY_ENV="$SCRY_ENV SCRY_TOKEN='$SCRY_TOKEN'"; fi
 if [ -n "${SCRY_HOST:-}" ]; then SCRY_ENV="$SCRY_ENV SCRY_HOST='$SCRY_HOST'"; fi
 
-ssh familiar "cd ~/fambuild/esp32c6-watch \
+ssh "$BH" "cd ~/remotebuild/esp32c6-watch \
   && export PATH=\$HOME/.cargo/bin:\$PATH && source ~/export-esp.sh \
   && export RUSTFLAGS='' CARGO_PROFILE_RELEASE_OPT_LEVEL=2 WATCH_BUILD_HASH='$HASH'$SCRY_ENV \
   && cargo +esp build --release --no-default-features --features board-esp32s3-cyd \
        --target $TRIPLE --bin esp32c6-watch $*"
 
 mkdir -p "target/$TRIPLE/release"
-rsync -az "familiar:fambuild/esp32c6-watch/target/$TRIPLE/release/esp32c6-watch" \
+rsync -az "$BH:remotebuild/esp32c6-watch/target/$TRIPLE/release/esp32c6-watch" \
     "target/$TRIPLE/release/esp32c6-watch" >&2
 echo "fetched target/$TRIPLE/release/esp32c6-watch" >&2
 grep -a -o 'WSIGIL:[^|]*|[^|]*|v[0-9][0-9.]*' "target/$TRIPLE/release/esp32c6-watch" | head -1

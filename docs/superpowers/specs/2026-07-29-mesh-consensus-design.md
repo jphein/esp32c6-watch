@@ -23,9 +23,9 @@ This is why JP's instinct is right and the current design is wrong. Today each n
 independently picks its own "best BSSID" by local RSSI, so a fleet spread across a
 roaming SSID lands on different channels and the mesh silently partitions. Observed:
 
-    watch A: best BSSID a4:2b:b0:b7:93:2e ch6 rssi-44 (pinning)
+    watch A: best BSSID 00:00:5E:00:53:01 ch6 rssi-44 (pinning)
              pinned BSSID failed 2x - falling back to driver select
-             best BSSID 9c:5c:8e:cb:db:90 ch1 rssi-63 (pinning)   <-- now on ch1
+             best BSSID 00:00:5E:00:53:02 ch1 rssi-63 (pinning)   <-- now on ch1
 
 ...while the mesh wanted ch6. The two watches never heard each other; every peer
 that acked them was a smol node or the gateway.

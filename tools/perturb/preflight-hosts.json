@@ -1,0 +1,12 @@
+[
+ [
+  "preflight does not source the hosts file",
+  ". tools/hosts-env.sh\nif [[ \"$BUILDER\"",
+  "if [[ \"$BUILDER\""
+ ],
+ [
+  "preflight early refusal dropped",
+  "if [[ \"$BUILDER\" == \"remotebuild\" && -z \"${BUILD_HOST:-}\" ]]; then",
+  "if false; then"
+ ]
+]

@@ -13,14 +13,14 @@ HA serves **HTTPS on :8123** (`ssl_certificate` is set), and the watch has no
 TLS. So the integration starts **its own `aiohttp` listener on a dedicated
 plain-HTTP port (default `8124`)**, bound to `0.0.0.0` inside HA's event loop.
 HA core is host-networked, so that socket answers on every VM leg — including
-the **VLAN-11 leg `10.0.11.110`**, which is the same L2 as the watch's `roam`
+the **the roam network leg `192.0.2.110`**, which is the same L2 as the watch's `roam`
 network. The watch therefore reaches it same-subnet at:
 
 ```
-http://10.0.11.110:8124/watch/...
+http://192.0.2.110:8124/watch/...
 ```
 
-The listener bypasses HA's TLS/auth. Mitigations: (a) VLAN-11 is firewalled off
+The listener bypasses HA's TLS/auth. Mitigations: (a) the roam network is firewalled off
 the server LAN; (b) an optional `X-Watch-Token` shared-secret header the handlers
 check with a constant-time compare; (c) the endpoints only expose `climate.*` +
 a fixed energy summary — no general HA access.
@@ -121,13 +121,14 @@ watch with zero firmware/component change. Options are editable after setup
 The HA SSH addon lacks an scp subsystem, so `cat … | ssh … sudo tee` each file:
 
 ```bash
+HA_HOST=user@your-ha-host      # your Home Assistant SSH target
 DEST=/homeassistant/custom_components/esp32c6_watch
-ssh jp@10.0.6.108 "sudo mkdir -p $DEST/translations"
+ssh $HA_HOST "sudo mkdir -p $DEST/translations"
 for f in manifest.json const.py __init__.py api.py announce.py media_player.py config_flow.py strings.json README.md; do
-  cat ha/custom_components/esp32c6_watch/$f | ssh jp@10.0.6.108 "sudo tee $DEST/$f > /dev/null"
+  cat ha/custom_components/esp32c6_watch/$f | ssh $HA_HOST "sudo tee $DEST/$f > /dev/null"
 done
 cat ha/custom_components/esp32c6_watch/translations/en.json | \
-  ssh jp@10.0.6.108 "sudo tee $DEST/translations/en.json > /dev/null"
+  ssh $HA_HOST "sudo tee $DEST/translations/en.json > /dev/null"
 ```
 
 Then restart HA and add the integration from the UI.
@@ -141,20 +142,20 @@ HACS is installed on this HA. Add
 ## Verify the port is reachable (JP-gated)
 
 The one unproven assumption is that a socket bound by the HA-core process on
-`0.0.0.0:8124` is externally reachable on the VLAN-11 leg. Expected (host
+`0.0.0.0:8124` is externally reachable on the roam network leg. Expected (host
 networking is why :8123 and the MQTT addon are reachable per-leg), but confirm
 once from a roam-side host:
 
 ```bash
-curl http://10.0.11.110:8124/watch/version
-curl http://10.0.11.110:8124/watch/climate/state
+curl http://192.0.2.110:8124/watch/version
+curl http://192.0.2.110:8124/watch/climate/state
 # speaker: enqueue a clip from HA (tts.speak / play_media), then:
-curl http://10.0.11.110:8124/watch/announce/pending          # {"pending":true,"bytes":…}
-curl -o clip.pcm http://10.0.11.110:8124/watch/announce       # raw PCM, dequeues it
+curl http://192.0.2.110:8124/watch/announce/pending          # {"pending":true,"bytes":…}
+curl -o clip.pcm http://192.0.2.110:8124/watch/announce       # raw PCM, dequeues it
 ```
 
 (If a token is set, add `-H "X-Watch-Token: <token>"` to each request.)
 
 If it is *not* reachable, the design-doc fallback is a thin plain-HTTP→HTTPS
-reverse proxy on ubox0's VLAN-11 leg (the STT-gateway pattern); see
+reverse proxy on the proxy host's the roam network leg (the STT-gateway pattern); see
 `docs/superpowers/specs/2026-07-21-ha-watch-component.md`.

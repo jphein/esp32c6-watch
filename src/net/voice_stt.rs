@@ -1,7 +1,7 @@
 //! Voice-to-text upload: stream mic PCM to the LAN STT bridge, get a transcript.
 //!
 //! Companion to [`crate::net::ota_http`] but in the UPLOAD direction. Opens a
-//! plain-HTTP `TcpSocket` to the STT bridge (`watch_bridge.py` on familiar),
+//! plain-HTTP `TcpSocket` to the STT bridge (`watch_bridge.py` on the build host),
 //! `POST /stt` with `Transfer-Encoding: chunked`, streams the raw **mono
 //! 16 kHz 16-bit-LE PCM** body as it is captured (push-to-talk), then reads the
 //! `200 {"text":"..."}` reply and returns the transcript.
@@ -21,12 +21,17 @@ use embassy_net::{tcp::TcpSocket, Ipv4Address, Stack};
 use embassy_time::{with_timeout, Duration};
 use heapless::String;
 
-/// STT bridge default address — ubox0's VLAN-11 IP, reachable from the roam
-/// (VLAN 11) network the watch is on; the old 10.0.6.107 sat on VLAN 6, which
-/// roam is firewalled off from. Dotted-quad, no DNS.
+/// STT bridge address, fixed at build time from `STT_BRIDGE_IP` (dotted quad, no
+/// DNS) in the gitignored `.cargo/config.toml`. It must be reachable from the
+/// network the watch is on. Unset, it is the RFC 5737 documentation address
+/// 192.0.2.11, which routes nowhere (see [`crate::net::buildcfg`]).
 /// MC5 can pass a different address to [`stream_utterance_to`] (e.g. from config).
 pub fn default_bridge_ip() -> Ipv4Address {
-    Ipv4Address::new(10, 0, 11, 11)
+    const O: [u8; 4] = crate::net::buildcfg::ipv4(match option_env!("STT_BRIDGE_IP") {
+        Some(s) => s,
+        None => "192.0.2.11",
+    });
+    Ipv4Address::new(O[0], O[1], O[2], O[3])
 }
 /// STT bridge port (matches `watch_bridge.py` default / systemd `BRIDGE_PORT`).
 pub const BRIDGE_PORT: u16 = 8090;

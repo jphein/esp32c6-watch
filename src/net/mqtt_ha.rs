@@ -21,7 +21,7 @@ use heapless::Vec;
 /// reuses the same broker address.
 pub(crate) const BROKER: &str = match option_env!("MQTT_BROKER") {
     Some(s) => s,
-    None => "192.168.1.10:1883",
+    None => "192.0.2.10:1883",
 };
 const USER: Option<&str> = option_env!("MQTT_USER");
 const PASS: Option<&str> = option_env!("MQTT_PASS");

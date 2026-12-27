@@ -34,7 +34,7 @@ Geometry is yours per root: C6 portrait 410×502, CYD landscape 320×240 (`board
 - The `Box<Bufs>` + Session live for the screen's lifetime (heap; free on close — the OTA/cast decline-on-pressure discipline: if `try_reserve` fails, show "not enough memory" rather than OOM).
 
 ## Guardrails (from this campaign's hard-won rules)
-- **Feature-gated `bard`** end to end — default C6/C5/S3 builds must stay byte-identical (verify: `fambuild build --release` diff-clean).
+- **Feature-gated `bard`** end to end — default C6/C5/S3 builds must stay byte-identical (verify: `remotebuild build --release` diff-clean).
 - **Incremental stepping** — never run generation to completion synchronously in the render/UI loop.
 - **Heap, not `.bss`** for Bufs/KV — decline-on-pressure, never a static.
 - **Both scene roots compile** — `slint_shell.rs` builds against C6 portrait AND CYD landscape; the `bard` properties must exist on both roots (dormant is fine, like §1d's pattern).

@@ -1,7 +1,7 @@
 import { Theme, PageTitle } from "theme.slint";
 import { BackChevron } from "controls.slint";
 
-// Watch-to-watch ping (#35) — eldritch-lantern and mythic-throne greet each
+// Watch-to-watch ping (#35) — two fleet watches greet each
 // other by name. Two components:
 //
 //   PingOverlay — the plugin screen: one warm hero button that broadcasts a
@@ -137,7 +137,7 @@ export component PingOverlay {
             x: (parent.width - self.width) / 2; y: 112px;
             text: root.delivered ? "DELIVERED" : "PING";
             color: button.g;
-            font-size: 22px; font-weight: 700; letter-spacing: 3px;
+            font-size: Theme.t-value; font-weight: 700; letter-spacing: 3px;
         }
         Text {
             x: 12px; y: 148px;
@@ -170,7 +170,7 @@ export component PingOverlay {
     if !root.mesh-on: Text {
         x: (parent.width - self.width) / 2; y: 348px;
         text: "MESH IS OFF";
-        color: Theme.soft; font-size: 22px; font-weight: 600;
+        color: Theme.soft; font-size: Theme.t-value; font-weight: 600;
     }
 
     // ---------------- caption / feedback line ----------------
@@ -313,7 +313,7 @@ export component PingPulse {
         x: (parent.width - self.width) / 2; y: 442px;
         text: "tap to dismiss";
         color: Theme.faint;
-        font-size: 13px; letter-spacing: 1px;
+        font-size: Theme.t-caption; letter-spacing: 1px;
     }
 
     TouchArea { clicked => { root.dismissed(); } }

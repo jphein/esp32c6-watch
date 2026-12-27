@@ -35,7 +35,7 @@ voice" from the existing STT integration.
 `src/net/voice_stt.rs` does **not** talk to Azure. It talks to a LAN bridge:
 
 ```
-watch ──plain HTTP, no TLS, no DNS──> 10.0.11.11:8090  (ubox0, VLAN 11)
+watch ──plain HTTP, no TLS, no DNS──> 192.0.2.11:8090  (the proxy host, the lab network)
         POST /stt  Transfer-Encoding: chunked
         body: raw mono 16 kHz s16le PCM
         <── 200 {"text": "..."}
@@ -43,14 +43,14 @@ watch ──plain HTTP, no TLS, no DNS──> 10.0.11.11:8090  (ubox0, VLAN 11)
 
 The bridge is `~/Projects/speech-to-cli/watch_bridge.py`. It imports speech-to-cli's own `speech.py`
 and `state.load_config()`, holds the Azure key, and does the HTTPS hop. **The watch never sees a
-secret.** `systemctl is-active watch-bridge` on ubox0 → `active`.
+secret.** `systemctl is-active watch-bridge` on the proxy host → `active`.
 
 This shape exists because the watch is plain-HTTP-only. That constraint has not changed, so TTS
 inherits the same shape — reversed in direction.
 
 ### 1.2 The dragon voice — located, confirmed, not invented
 
-From `~/.config/speech-to-cli/config.json` (identical on familiar and ubox0). These are
+From `~/.config/speech-to-cli/config.json` (identical on the build host and the proxy host). These are
 configuration values, not secrets; the key itself was never read or printed:
 
 | key | value |
@@ -71,7 +71,7 @@ point of routing through the bridge rather than hardcoding.
 
 ## 2. Measurements that drove the design
 
-All run live against Azure from `familiar`, 2026-07-27.
+All run live against Azure from the build host, 2026-07-27.
 
 ### 2.1 Output format — can we skip decoding entirely?
 
@@ -124,9 +124,9 @@ it. This is the central architectural choice of the design.
         ▼
   main loop ── voice_tts::speak_text() ──────────────────────────┐
         │                                                        │
-        │  POST /tts {"text":"..."}   plain HTTP, 10.0.11.11:8090 │
+        │  POST /tts {"text":"..."}   plain HTTP, 192.0.2.11:8090 │
         ▼                                                        │
-  watch_bridge.py (ubox0)                                        │
+  watch_bridge.py (the proxy host)                                        │
         │  1. compose SSML (escaped)                             │
         │  2. Azure TTS, raw-16khz-16bit-mono-pcm  [FULL buffer]  │
         │  3. reply 200, Content-Length: N, body = raw PCM        │
@@ -170,7 +170,7 @@ New route in `watch_bridge.py`, alongside `/stt`. Same port, same process, same 
 
 ```
 POST /tts HTTP/1.1
-Host: 10.0.11.11:8090
+Host: 192.0.2.11:8090
 Content-Type: application/json
 Content-Length: <n>
 Connection: close
@@ -210,7 +210,7 @@ upstream failure. The watch surfaces the string, same as STT does today.
 
 ### 4.2 Vendored (was: standing risk)
 
-`watch_bridge.py` used to exist **only** on ubox0 and familiar — in no repository at all, while two
+`watch_bridge.py` used to exist **only** on the proxy host and the build host — in no repository at all, while two
 shipped firmware features depended on it. A host rebuild would have taken the watch's voice with it.
 
 Now vendored at **`tools/watch-bridge/`** (approved by the orchestrator): the patched bridge, a
@@ -571,14 +571,14 @@ Per the brief: **build only, do not flash — both watches are in use.**
 
 1. `cargo test -p tts-proto --target x86_64-unknown-linux-gnu` — host tests green.
 2. Each host crate with `-p`. **Do NOT use `cargo test --workspace`** — see §8.4.
-3. `fambuild build --release --bin esp32c6-watch` — clean.
-4. `fambuild build --release --bin esp32c6-watch --features debug-console` — clean. **Both**
+3. `remotebuild build --release --bin esp32c6-watch` — clean.
+4. `remotebuild build --release --bin esp32c6-watch --features debug-console` — clean. **Both**
    configurations, because release and debug-console builds have historically diverged on exactly
    this class of memory bug (#65: "debug-console builds never crash, which is exactly why every
    automated check passed while release builds died").
 5. **Report the `[STACK] gap` delta** vs the pre-change build. This is the real acceptance criterion
    for the memory budget in §6.1 — measured, not asserted.
-6. Bridge: `POST /tts` exercised end-to-end from familiar with `curl`, output piped to `aplay -f
+6. Bridge: `POST /tts` exercised end-to-end from the build host with `curl`, output piped to `aplay -f
    S16_LE -r 16000 -c 1` to confirm intelligible dragon-voice audio before any firmware runs.
 
 ### 8.1 Results (2026-07-27)
@@ -587,10 +587,10 @@ Per the brief: **build only, do not flash — both watches are in use.**
 |---|---|
 | `cargo test -p tts-proto` | **30 passed** (12 compose, 18 wire) |
 | all 11 host crates | **178 passed, 0 failed** — no regressions |
-| `fambuild --release` (default, `tts` off) | **links clean**; +136 B `.bss`, +116 B ROM |
-| `fambuild --release --features debug-console` | **links clean** |
-| `fambuild --release --features tts` | ROM overflow by **2,938 B** — expected, §6.7 |
-| `fambuild --release --features tts,debug-console` | ROM overflow by **8,750 B** (debug-console is itself ~5.8 KB) |
+| `remotebuild --release` (default, `tts` off) | **links clean**; +136 B `.bss`, +116 B ROM |
+| `remotebuild --release --features debug-console` | **links clean** |
+| `remotebuild --release --features tts` | ROM overflow by **2,938 B** — expected, §6.7 |
+| `remotebuild --release --features tts,debug-console` | ROM overflow by **8,750 B** (debug-console is itself ~5.8 KB) |
 | stack gap (default build) | 75,040 B — **+3,360 B over the floor** |
 | stack gap (with `tts`) | 74,760 B — **+3,080 B over the floor** |
 | bridge `POST /tts` end-to-end | **verified on a throwaway instance**, §8.2 |
@@ -614,8 +614,8 @@ cargo test -p tts-proto --target x86_64-unknown-linux-gnu
 
 ### 8.2 Bridge verified end-to-end (no watch touched)
 
-Ran the patched bridge as a disposable instance on `familiar:8097`, exercised it, tore it down.
-Production STT bridges (familiar:8090, ubox0:8090) never touched — re-verified healthy afterwards,
+Ran the patched bridge as a disposable instance on `buildhost:8097`, exercised it, tore it down.
+Production STT bridges (buildhost:8090, the proxy host:8090) never touched — re-verified healthy afterwards,
 and `grep -c _do_tts` on the production file is **0**.
 
 - happy path → **200**, 126,400 B = **3.95 s**; `Content-Length` exact and even (never splits a sample)
@@ -641,7 +641,7 @@ ack while zero samples reached the speaker; a soak reporting `0 % stable` agains
 watch; `feeder.abort()` dropping a clip without setting the completion latch, making failure
 indistinguishable from success at every observation point.
 
-So: **`ss -ltnp` to confirm which PID owns the port before trusting anything it says.** On familiar,
+So: **`ss -ltnp` to confirm which PID owns the port before trusting anything it says.** On the build host,
 **8090 and 8091 are already taken** (the STT bridge and llama-server). Generalised: a check that
 cannot distinguish "working" from "something else answered" is not a check.
 

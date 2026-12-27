@@ -4,6 +4,7 @@
 // mesh arbitration/beat half of the module stays live. Silence dead-code until
 // then rather than churn per-item attributes that task 12 would revert.
 #[allow(dead_code)]
+pub mod buildcfg;
 pub mod familiar;
 // Temporary stand-in for the `crates/climate-model` crate (built in parallel on
 // feat/climate-model). Delete on integration — see the module docs. Silence
@@ -21,6 +22,9 @@ pub mod names;
 // `net_task::snapshot` + NET_WAKE.
 pub mod net_task;
 pub mod ota_http;
+// #349/#518: the SMOL target descriptor — emission + the finalize-time
+// suitability gate both OTA paths call before an otadata flip.
+pub mod target_desc;
 #[cfg(feature = "mesh-ota")]
 pub mod ota_mesh;
 // Per-device SIGIL IDENTITY from the efuse MAC (#34): name, node id,

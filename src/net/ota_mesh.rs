@@ -44,7 +44,7 @@ use sha2::{Digest, Sha256};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use ota_proto::leaf::{ImageSink, LeafAction, LeafSession, MetaVerdict};
+use ota_proto::leaf::{ImageSink, LeafAction, LeafSession, MetaVerdict, RefusalGround};
 use ota_proto::{OtaFrame, WINDOW_BYTES};
 
 /// The esp-idf app-image magic (first byte of every valid image).
@@ -70,6 +70,9 @@ pub struct MeshImageSink {
     target_sub: AppPartitionSubType,
     written: u32,
     chip_checked: bool,
+    /// Why the last `false` refused this image (#124), `None` for a transient failure. The leaf, not this
+    /// sink, decides which grounds may latch (`RefusalGround::latches`, #130 r1).
+    refused: Option<RefusalGround>,
 }
 
 impl MeshImageSink {
@@ -103,6 +106,7 @@ impl MeshImageSink {
             target_sub: target,
             written: 0,
             chip_checked: false,
+            refused: None,
         })
     }
 
@@ -112,12 +116,17 @@ impl MeshImageSink {
 }
 
 impl ImageSink for MeshImageSink {
+    fn refusal(&self) -> Option<RefusalGround> {
+        self.refused
+    }
+
     fn feed_window(&mut self, bytes: &[u8]) -> bool {
         if !self.chip_checked {
             // Refuse a wrong-arm image before the FIRST write (morpheus's
             // check, mesh edition): magic, then the chip id at bytes 12..14.
             if bytes.first() != Some(&ESP_IMAGE_MAGIC) {
                 println!("[MESH-OTA] refused: not an esp app image (bad magic)");
+                self.refused = Some(RefusalGround::BadMagic);
                 return false;
             }
             if bytes.len() >= 14 {
@@ -128,6 +137,7 @@ impl ImageSink for MeshImageSink {
                         img_chip,
                         crate::board::ESP_IMAGE_CHIP_ID
                     );
+                    self.refused = Some(RefusalGround::WrongChip);
                     return false;
                 }
             }
@@ -135,6 +145,7 @@ impl ImageSink for MeshImageSink {
         }
         if self.written + bytes.len() as u32 > self.target_len {
             println!("[MESH-OTA] refused: image overruns the slot");
+            self.refused = Some(RefusalGround::Overrun);
             return false;
         }
         // Sector-per-lock (#75 discipline): 4 KB program per hold, so a
@@ -165,8 +176,13 @@ impl ImageSink for MeshImageSink {
         if self.written < size {
             return false;
         }
-        // Readback SHA-256 over exactly `size` bytes, 4 KB per lock.
+        // Readback SHA-256 over exactly `size` bytes, 4 KB per lock. The #518
+        // descriptor scan rides the SAME read-back (zero extra flash reads) —
+        // and the read-back is the only place it CAN run on this path: the
+        // NAK'd windows land out of order, so the incoming stream never sees
+        // the image bytes in sequence.
         let mut hasher = Sha256::new();
+        let mut desc_scan = crate::net::target_desc::DescScan::new();
         let mut buf = [0u8; 4096];
         let mut done = 0u32;
         while done < size {
@@ -180,11 +196,24 @@ impl ImageSink for MeshImageSink {
             }
             drop(f);
             hasher.update(&buf[..n]);
+            desc_scan.feed(&buf[..n]);
             done += n as u32;
         }
         let digest = hasher.finalize();
         if digest[..] != sha256[..] {
             println!("[MESH-OTA] readback SHA mismatch - discarded (good slot intact)");
+            self.refused = Some(RefusalGround::ShaMismatch);
+            return false;
+        }
+        // #518: authentic bytes, but are they FOR this board? Before this
+        // gate the leaf checked no descriptor at all — the only thing between
+        // it and booting a wrong-arch or fleet-flavor image was the accident
+        // that watch builds are epoch-scale while fleet builds are small
+        // integers. otadata is still untouched here; a refusal costs the
+        // transfer and nothing else (good slot intact, same as the sha line).
+        if crate::net::target_desc::gate_written_image(&desc_scan).is_err() {
+            println!("[MESH-OTA] image unsuitable for this board - discarded (good slot intact)");
+            self.refused = Some(RefusalGround::DescriptorGate);
             return false;
         }
         // Stage: otadata flip to the target slot, state New (the bootloader's
@@ -295,6 +324,18 @@ impl MeshOta {
                     }
                     MetaVerdict::Rejected(why) => {
                         println!("[MESH-OTA] OTAM rejected: {why:?}");
+                        None
+                    }
+                    MetaVerdict::Refused { build } => {
+                        // #124: this image was refused in an earlier session on a ground judged on
+                        // signed or SHA-verified data (slot size, descriptor gate after the SHA
+                        // matched); another transfer and slot erase would end the same way. A
+                        // different build or image clears it; so does a reboot. Magic, chip and SHA
+                        // refusals never latch (unsigned bytes), #130.
+                        println!(
+                            "[MESH-OTA] build {build} declined: refused earlier this boot \
+                             (not retrying the same image)"
+                        );
                         None
                     }
                     _ => None,

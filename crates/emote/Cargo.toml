@@ -1,0 +1,8 @@
+[package]
+name = "emote"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "The expression face's model (#10): the 21-emotion vocabulary, its glyph table, and the face state machine (voice phase, cloud emotion, hold and sleep timers). Pure no_std, host-tested; nothing here draws."
+
+[dependencies]

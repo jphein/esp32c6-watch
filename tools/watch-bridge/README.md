@@ -1,7 +1,7 @@
 # watch-bridge — the watch's voice proxy
 
 `watch_bridge.py` is the LAN HTTP bridge that gives the watch a voice in both
-directions. It runs on **ubox0, `10.0.11.11:8090`** (VLAN 11 "roam" — the network
+directions. It runs on **the proxy host, `192.0.2.11:8090`** (the lab network "roam" — the network
 the watch associates to).
 
 ```
@@ -22,7 +22,7 @@ own `state.load_config()` and reads the key from
 
 ## Why it is vendored here
 
-It previously existed **only** on ubox0 and familiar — in no repository at all,
+It previously existed **only** on the proxy host and the build host — in no repository at all,
 while two shipped firmware features depended on it. A host rebuild would have
 taken the watch's voice with it. Vendoring is the fix; the copy here is the
 source of truth and `deploy.sh` pushes it out.
@@ -65,7 +65,7 @@ length, and full synthesis beats realtime for anything past ~2 s of audio.
 ```sh
 ./deploy.sh --dry-run     # show the diff, change nothing
 ./deploy.sh               # back up, deploy, restart, health-check (auto-rollback)
-./deploy.sh --host familiar
+./deploy.sh --host the build host
 ```
 
 Rollback is automatic if the restart or the health check fails.
@@ -73,10 +73,10 @@ Rollback is automatic if the restart or the health check fails.
 ## Checking it by hand
 
 ```sh
-ssh ubox0 'curl -s localhost:8090/health'
+ssh the proxy host 'curl -s localhost:8090/health'
 
 # speak something and listen to it locally
-ssh ubox0 'curl -s -X POST localhost:8090/tts -H "Content-Type: application/json" \
+ssh the proxy host 'curl -s -X POST localhost:8090/tts -H "Content-Type: application/json" \
   --data-raw "{\"text\":\"Home Assistant. Garage door left open.\"}"' \
   | aplay -f S16_LE -r 16000 -c 1
 
@@ -90,7 +90,7 @@ Service: `systemctl status watch-bridge` · logs: `journalctl -u watch-bridge -f
 
 ## Gotcha
 
-On familiar, ports **8090 and 8091 are already taken** (the STT bridge and
+On the build host, ports **8090 and 8091 are already taken** (the STT bridge and
 llama-server). A health probe against the wrong port returns a cheerful
 `{"status":"ok"}` from llama-server while your bridge is dead. Check ownership
 with `ss -ltnp` before believing a green check.

@@ -174,8 +174,8 @@ async fn climate_task(
                 consec_errs = consec_errs.saturating_add(1);
                 // Reconnect backoff. main.rs re-signals `open` as soon as `done` clears
                 // `climate_running` (session_want && wifi_connected && !running). With a
-                // broker the watch can't reach (e.g. VLAN-6 mosquitto firewalled off the
-                // roam VLAN-11), the session fails `tcp connect` in ~2s — so without
+                // broker the watch can't reach (e.g. a mosquitto on the lab network, firewalled off the
+                // the roam network), the session fails `tcp connect` in ~2s — so without
                 // a pause here `open` would re-fire every ~2s: a tight reconnect storm
                 // that keeps WiFi held (mesh starved) and pins the radio. Progressive:
                 // 2s on the first failure (transient boot/DHCP races recover fast),
@@ -1775,7 +1775,7 @@ async fn main(_spawner: Spawner) -> ! {
     // moving the boot button to GPIO0 above. The complex AdcPin/AdcCalCurve
     // types are inferred, so the binding stays untyped.
     // NOTE(build): esp-hal ADC generics written against the 1.1.2 source but
-    // NOT locally compiled (xtensa is fambuild-only) — if the AdcCalCurve
+    // NOT locally compiled (xtensa builds only on the remote build host) — if the AdcCalCurve
     // turbofish or ADC1 lifetime needs a nudge, that's the spot; falling back
     // to enable_pin() + a raw→mV scale is the escape hatch.
     #[cfg(feature = "board-esp32s3-cyd")]
@@ -2894,7 +2894,7 @@ async fn main(_spawner: Spawner) -> ! {
             // flag makes an accidental split uniform rather than inventing a regime.
             //
             // What this does NOT fix, stated plainly: it was ALSO tried as a fix for
-            // mythic-throne's hard freezes and it did not work — that watch still
+            // one watch's hard freezes and it did not work — that watch still
             // froze 4/4 reboots with this flag false. Do not read this gate as a
             // freeze fix; see issue #75, where five software hypotheses (AOD wake,
             // mesh+sleep, bad USB hub, light sleep itself, corrupt config) were each
@@ -3913,7 +3913,7 @@ async fn main(_spawner: Spawner) -> ! {
         // net_task's now (#53, `mesh_pin_ok`), preserving the v0.9.1
         // arbitration verbatim: the pin yields to ANY WiFi intent — a pending
         // OTA (watch #2: pin → link lost → the MQTT/OTA window never
-        // stabilizes) and association attempts (mythic-throne: pinning ch6
+        // stabilizes) and association attempts (a fleet watch: pinning ch6
         // between attempts dropped auth frames — AuthenticationExpired at
         // -61dBm masquerading as dead RX for two days). Main still executes
         // the set_channel because the mesh owns the esp_now handle.
@@ -4392,7 +4392,11 @@ async fn main(_spawner: Spawner) -> ! {
                             // Same arrival cue as a ping so it can't be missed.
                             let _ = audio_out::play_chime();
                             audio_out::service_amp(&mut amp_en, &mut audio_codec);
-                            println!("[SAY] from {}: {}", from.as_str(), text.as_str());
+                            println!(
+                                "[SAY] from {}: {}",
+                                echo_safe::Escaped(from.as_str()),
+                                echo_safe::Escaped(text.as_str())
+                            );
                         }
                         Some(MeshEvent::Elected { decision }) => {
                             // Adopted a peer's higher epoch. Same handling as
@@ -4474,7 +4478,7 @@ async fn main(_spawner: Spawner) -> ! {
 
         // === BLE toggle ===
         // First press wakes the parked trouble-host task, which advertises
-        // as the per-device sigil (#34, e.g. "eldritch-lantern") and serves
+        // as the per-device sigil (#34, e.g. "arcane-aegis") and serves
         // the Battery GATT service. The trouble
         // host owns the controller from then on and cannot be torn down at
         // runtime, so "off" requires a reboot. Presses while running flip the
@@ -7122,6 +7126,9 @@ async fn main(_spawner: Spawner) -> ! {
                         if let Some(dt) = last_dt.as_ref() {
                             if dt.minutes != aod_last_minute {
                                 aod_last_minute = dt.minutes;
+                                // #28: a new step of the burn-in walk with each minute's repaint
+                                let (sx, sy) = aod_shift::shift(dt.hours as u32 * 60 + dt.minutes as u32);
+                                shell.set_aod_shift(sx, sy);
                                 #[cfg(feature = "debug-console")]
                                 let _t0 = Instant::now();
                                 shell.render(&mut display);

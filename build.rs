@@ -1,4 +1,5 @@
 fn main() {
+    lan_env_warnings();
     linker_be_nice();
     widen_rom_region();
     stamp_build_sigil();
@@ -154,11 +155,11 @@ fn stamp_build_sigil() {
         }
     }
 
-    // fambuild (JP's standard build path since 2026-07-29) rsyncs the worktree to
-    // familiar EXCLUDING `/.git`, so git is unavailable at the far end and every
+    // remotebuild (the standard build path since 2026-07-29) rsyncs the worktree to
+    // the remote build host EXCLUDING `/.git`, so git is unavailable at the far end and every
     // remote build would stamp `no-git` — silently defeating the whole mechanism
     // on the path that produces most images. So an externally computed hash wins:
-    // fambuild runs `tools/build_hash.sh` on katana, where git exists, and exports
+    // remotebuild runs `tools/build_hash.sh` on the workstation, where git exists, and exports
     // the result.
     println!("cargo:rerun-if-env-changed=WATCH_BUILD_HASH");
     if let Ok(ext) = std::env::var("WATCH_BUILD_HASH") {
@@ -189,7 +190,7 @@ fn stamp_build_sigil() {
             // it would otherwise be invisible to this hash. And the diff TEXT is
             // sensitive to the invoking user's git config (`diff.external`,
             // textconv, algorithm), which would make "same sources -> same name"
-            // a per-host property — this builds on both katana and familiar.
+            // a per-host property — this builds on both the workstation and the remote build host.
             // `--untracked-files=all` lists files inside untracked directories
             // rather than just the directory name.
             let status = git(&["status", "--porcelain=v1", "--untracked-files=all"])
@@ -451,4 +452,24 @@ fn linker_be_nice() {
         "cargo:rustc-link-arg=--error-handling-script={}",
         std::env::current_exe().unwrap().display()
     );
+}
+
+/// One `cargo:warning=` per LAN build variable that is unset or empty (a documentation address is compiled in
+/// instead; Flow 4f5a2bf9), and a rebuild when any of them changes. `tools/preflight.sh` turns the same state into
+/// a failure for a real build (`tools/lan-env-check.sh`); the warning is for a plain `cargo build`. Only the
+/// variable's NAME is ever printed.
+fn lan_env_warnings() {
+    for v in build_addr::LAN_VARS {
+        println!("cargo:rerun-if-env-changed={v}");
+    }
+    let vals: Vec<(&str, String)> = build_addr::LAN_VARS
+        .iter()
+        .map(|v| (*v, std::env::var(v).unwrap_or_default()))
+        .collect();
+    let mut out = String::new();
+    let _ = build_addr::unset_warnings(
+        |name| vals.iter().find(|(v, _)| *v == name).map(|(_, s)| s.as_str()),
+        &mut out,
+    );
+    print!("{out}");
 }

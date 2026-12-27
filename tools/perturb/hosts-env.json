@@ -1,0 +1,42 @@
+[
+ [
+  "env does not win",
+  "[ -n \"${!_k:-}\" ] || export",
+  "export"
+ ],
+ [
+  "unknown keys exported",
+  "BUILD_HOST|OTA_SSH_HOST|OTA_REMOTE_DIR|BRIDGE_HOST) ;; *) continue ;; esac",
+  "*) ;; esac"
+ ],
+ [
+  "quotes kept",
+  "_v=${_v%\\\"}; _v=${_v#\\\"}",
+  ""
+ ],
+ [
+  "empty env not filled",
+  "[ -n \"${!_k:-}\" ] || export \"$_k=$_v\"",
+  "[ -n \"${!_k+x}\" ] || export \"$_k=$_v\""
+ ],
+ [
+  "CRLF kept",
+  "_v=${_v%$'\\r'}; ",
+  ""
+ ],
+ [
+  "dash refusal dropped",
+  "case ${!_k:-} in -*) echo",
+  "case ${!_k:-} in --NEVER*) echo"
+ ],
+ [
+  "dash value printed",
+  "a host value may not start with '-'\" >&2",
+  "a host value may not start with '-': ${!_k}\" >&2"
+ ],
+ [
+  "dash value kept",
+  "export \"$_k=\" ;; esac",
+  ":  ;; esac"
+ ]
+]

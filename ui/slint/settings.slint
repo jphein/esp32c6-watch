@@ -333,7 +333,7 @@ export component SettingsHub {
                     x: (parent.width - self.width) / 2;
                     y: 44px;
                     text: "+\{root.gain-db} dB";
-                    color: Theme.ink; font-size: 22px; font-weight: 700;
+                    color: Theme.ink; font-size: Theme.t-value; font-weight: 700;
                 }
                 Stepper {
                     x: parent.width - 74px; y: 34px; width: 56px; height: 48px;
@@ -458,7 +458,7 @@ export component SettingsHub {
 
             VerticalLayout {
                 x: 18px; y: 0; width: 330px;
-                spacing: 4px;
+                spacing: Theme.sp1;
                 StatRow { label: "SIGIL"; value: root.sigil; }
                 StatRow { label: "BUILD"; value: root.build; value-color: Theme.accent; }
                 StatRow { label: "FIRMWARE"; value: root.fw; }
@@ -536,7 +536,7 @@ export component SettingsHub {
             HorizontalLayout {
                 x: (parent.width - 6 * 10px - 5 * 12px) / 2;
                 y: (parent.height - 10px) / 2 - 2px;
-                spacing: 12px;
+                spacing: Theme.sp3;
                 for i in 6: Rectangle {
                     width: 10px; height: 10px; border-radius: 5px;
                     background: root.page == i ? Theme.accent
@@ -572,7 +572,7 @@ export component SettingsHub {
             x: (parent.width - self.width) / 2;
             y: 220px;
             text: "Scanning\u{2026}";
-            color: Theme.soft; font-size: 22px; letter-spacing: 2px;
+            color: Theme.soft; font-size: Theme.t-value; letter-spacing: 2px;
         }
         if !root.scanning && root.nets.length == 0: Text {
             x: (parent.width - self.width) / 2;

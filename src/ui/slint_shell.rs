@@ -1203,6 +1203,13 @@ impl ShellUi {
         ui.set_aod(on);
     }
 
+    /// AOD burn-in guard (#28): shift the AOD scene by `(dx, dy)` px (`aod_shift::shift`).
+    pub fn set_aod_shift(&self, dx: i32, dy: i32) {
+        let Some(ui) = self.ui.as_ref() else { return; };
+        ui.set_aod_shift_x(dx as f32);
+        ui.set_aod_shift_y(dy as f32);
+    }
+
     /// Push the Mesh Familiar snapshot to the clock nook (task 12).
     pub fn set_fam(&self, f: &crate::net::familiar::FamUi) {
         let Some(ui) = self.ui.as_ref() else { return; };
@@ -1465,6 +1472,21 @@ impl ShellUi {
     pub fn set_voice_state(&self, state: i32) {
         let Some(ui) = self.ui.as_ref() else { return; };
         ui.set_voice_state(state);
+        // The face follows the voice phase (#10): its default face for that phase.
+        let phase = emote::VoicePhase::from_state(state).unwrap_or(emote::VoicePhase::Idle);
+        self.set_voice_face(phase.emotion());
+    }
+
+    /// The expression face's drawing numbers (crates/emote `Emotion::params`).
+    pub fn set_voice_face(&self, e: emote::Emotion) {
+        let Some(ui) = self.ui.as_ref() else { return; };
+        let f = e.params();
+        ui.set_voice_face_eyes(f.eyes.id());
+        ui.set_voice_face_mouth(i32::from(f.mouth));
+        ui.set_voice_face_open(i32::from(f.open));
+        ui.set_voice_face_brow(i32::from(f.brow));
+        ui.set_voice_face_blush(f.blush);
+        ui.set_voice_face_tear(f.tear);
     }
 
     /// Input level 0..1 (drives the listening pulse). Unused today: the loop is
@@ -2657,7 +2679,7 @@ fn build_scene(
     // against what the flash/OTA tooling reported, which seven hex characters at
     // 22 px are not. Deliberately a DIFFERENT realm from the device sigil below:
     // one names a build, the other names a board, and they appear in the same
-    // sentence ("eldritch-lantern is running Glowing Wright").
+    // sentence ("arcane-aegis is running Glowing Wright").
     ui.set_build_text(SharedString::from(env!("BUILD_SIGIL")));
     // Per-device sigil (#34): a device constant (efuse MAC), stamped here like
     // fw-text so it survives suspend/resume scene rebuilds with no stored state.

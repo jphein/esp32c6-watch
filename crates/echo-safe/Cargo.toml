@@ -1,0 +1,8 @@
+[package]
+name = "echo-safe"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Serial-log escaping for untrusted text the firmware echoes (#143): control characters never reach the log raw, so one payload cannot start a second log line. Pure no_std, host-tested."
+
+[dependencies]

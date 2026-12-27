@@ -3,13 +3,13 @@
 //!
 //! Contract (measured live by the labels spike, first paint 2026-09-01):
 //! - Base: plain HTTP, dotted-quad only (the watch stack has no DNS) — baked
-//!   via `SCRY_HOST` ("ip:port", default the ubox0 admin leg). The station
-//!   joins the ADMIN network: ubox0 has no VLAN8 leg and iot is firewalled
+//!   via `SCRY_HOST` ("ip:port", default the proxy host admin leg). The station
+//!   joins the ADMIN network: the proxy host has no lab-network leg and iot is firewalled
 //!   away from it (labels, measured — not assumed).
 //! - Auth: every route takes `?k=<token>`, token = HMAC(secret,"station-<id>")
-//!   [:12], baked via `SCRY_TOKEN` (the secret itself never leaves katana).
+//!   [:12], baked via `SCRY_TOKEN` (the secret itself never leaves the workstation).
 //! - `POST /tap/<UID>` resolves the uid→host binding server-side, fires the
-//!   HA summon webhook + chronicle note, answers `{"host":"gatekeeper"}` or
+//!   HA summon webhook + chronicle note, answers `{"host":"routerhost"}` or
 //!   `{"host":null,...}` for an unbound sigil.
 //! - `GET /screen/<host>` / `GET /screen-unbound/<UID>`: exactly 153,600 B of
 //!   RGB565 **big-endian**, row-major, top-left, 320×240 landscape as mounted
@@ -25,10 +25,10 @@ use embassy_net::{tcp::TcpSocket, Stack};
 use embassy_time::{with_timeout, Duration};
 use esp_println::println;
 
-/// Station API endpoint, "ip:port". ubox0's ADMIN leg — see the module doc.
+/// Station API endpoint, "ip:port". The proxy host's ADMIN leg — see the module doc.
 pub const HOST: &str = match option_env!("SCRY_HOST") {
     Some(h) => h,
-    None => "10.0.6.11:7787",
+    None => "192.0.2.10:7787",
 };
 /// Station capability token (`?k=`). Empty = unauthenticated build; the
 /// server refuses, which is the honest failure.
@@ -130,7 +130,10 @@ pub async fn post_tap(stack: Stack<'static>, uid: &str) -> TapOutcome {
         return TapOutcome::Failed("tap: non-utf8 response");
     };
     if !text.starts_with("HTTP/1.0 200") && !text.starts_with("HTTP/1.1 200") {
-        println!("[SCRY] tap refused: {}", text.lines().next().unwrap_or("?"));
+        println!(
+            "[SCRY] tap refused: {}",
+            echo_safe::Escaped(text.lines().next().unwrap_or("?"))
+        );
         return TapOutcome::Failed("tap: non-200 (token? binding route?)");
     }
     // Peel the host field with the host-TESTED parser (scry-proto): bound /
