@@ -12,13 +12,15 @@ What it counts: every `#[embassy_executor::task]` or `#[embassy_executor::task(p
 that is not inside a `//` comment (a pool of N counts N), whatever `#[cfg(..)]` gates it. That is an UPPER
 bound on any one build, deliberately: no build here has every feature, and the budget is set to the sum.
 Fail closed (exit 2, with each line): a line that names the task attribute in a form the counter cannot read
-(an import of `task`, an alias (also inside a multi-line `use embassy_executor::{..}` block), a leading `::`, a spaced path, `cfg_attr`, a cfg and the attribute on one line,
+(an import of `task`, an alias on any code line (`task as t`, whatever import group it sits in), a leading `::`, a spaced path, `cfg_attr`, a cfg and the attribute on one line,
 arguments split across lines) or a `pool_size` that is not a literal. A task declared that way would be
 counted as 0 and pass quietly; use the plain one-line form instead, or teach this file the new one.
 
 TASK_BUDGET is a SUM across `#[cfg]` gates, not a per-build count: it catches any net addition, but not a task
 moved from one feature's build into another (the sum stays the same while one build grows). A per-feature-set
 count would need the cfg evaluated, which a text scan cannot do.
+
+Named limit: `task` and its `as t,` split over two lines (rustfmt never produces it) is not read.
 
 What it does NOT read: `spawner.spawn` call sites (a task function never spawned costs nothing but is still
 counted), macro-generated tasks, and tasks in crates/ (host-testable crates have no executor).
@@ -69,23 +71,10 @@ def code_part(line):
     return line.split("//", 1)[0]
 
 
-# `use embassy_executor::{ ... };` over several lines: an alias on an inner line names no `embassy_executor`
-USE_BLOCK = re.compile(r"\buse\s+embassy_executor\s*::\s*\{(?P<body>[^}]*)\}\s*;")
+# `task as <ident>` on any code line: an alias of the attribute inside a (multi-line, nested, renamed or
+# crate-root) import group, where the line names no `embassy_executor`. Read per line, so no block parsing
+# can stop early. A `task` and its `as t,` split over two lines is a named limit (rustfmt never produces it).
 TASK_ALIAS = re.compile(r"\btask\s+as\s+\w+")
-
-
-def aliased_in_blocks(text):
-    """[(line number, line)] for each `task as <ident>` inside a `use embassy_executor::{...};` block."""
-    code = "\n".join(code_part(l) for l in text.splitlines())
-    raw = text.splitlines()
-    out = []
-    for m in USE_BLOCK.finditer(code):
-        start = code.count("\n", 0, m.start("body"))
-        for off, inner in enumerate(m.group("body").split("\n")):
-            if TASK_ALIAS.search(inner):
-                no = start + off + 1
-                out.append((no, raw[no - 1].strip()))
-    return out
 
 
 def unparsed_in(text):
@@ -102,10 +91,8 @@ def unparsed_in(text):
             args = m.group("args") or ""
             if "pool_size" in args and not all(POOL_LITERAL.match(a) for a in args.split(",") if "pool_size" in a):
                 out.append((no, raw.strip()))
-        elif NAMES_TASK.search(line):
+        elif NAMES_TASK.search(line) or TASK_ALIAS.search(line):
             out.append((no, raw.strip()))
-    seen = {no for no, _ in out}
-    out += [(no, t) for no, t in aliased_in_blocks(text) if no not in seen]
     return sorted(out)
 
 
@@ -154,7 +141,16 @@ UNPARSED_ROWS = [
     ("a plain multi-line import without task is not reported", "use embassy_executor::{\n    Spawner,\n    Executor,\n};\n", 0),
     ("an alias of something else in the block is not reported", "use embassy_executor::{\n    Spawner as S,\n};\n", 0),
     ("task as in a comment inside the block is not reported", "use embassy_executor::{\n    // task as t was the old name\n    Spawner,\n};\n", 0),
-    ("an alias in a block of another crate is not reported", "use other::{\n    task as t,\n};\n", 0),
+    ("another crate's block without a task alias is not reported", "use other::{\n    Spawner,\n    Thing as t,\n};\n", 0),
+    # one row per shape the block pattern missed (it stopped at the first `}`): the line rule stands alone
+    ("a nested group before the alias", "use embassy_executor::{\n    foo::{bar},\n    task as t,\n};\n", 1),
+    ("a nested group after the alias", "use embassy_executor::{\n    task as t,\n    foo::{bar},\n};\n", 1),
+    ("a leading :: on the crate", "use ::embassy_executor::{\n    task as t,\n};\n", 1),
+    ("a block comment holding a } before the alias", "use embassy_executor::{\n    /* } */\n    task as t,\n};\n", 1),
+    ("a crate-root group", "use {\n    embassy_executor::{\n        task as t,\n    },\n};\n", 1),
+    ("the crate renamed by extern crate", "extern crate embassy_executor as ee;\nuse ee::{\n    task as t,\n};\n", 1),
+    ("an alias on a line of its own, outside any use", "task as t,\n", 1),
+    ("a longer identifier that ends in task is not an alias of it", "use other::{\n    subtask as t,\n};\n", 0),
 ]
 
 
