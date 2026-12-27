@@ -24,10 +24,15 @@
 # the six names under [env] (names only, never a path or a value). Not read: `cargo --config` on the command line,
 # CARGO_* settings that move the config search.
 #
-# UNREADABLE CONFIG: this tree's .cargo/config.toml with an `include` key (not followed), or with an [env] line the
-# parser does not read (a quoted key, [env."NAME"], a multi-line or triple-quoted value, a stray line), is REFUSED,
-# naming the key or the line number, never a value. Parent and home layers are walked from the physical path
-# (pwd -P) and refused the same way for an [env] line they hold that cannot be read.
+# UNREADABLE CONFIG, REFUSED (names, key names and line numbers only, never a value or a path):
+#   - an `include` in ANY layer (this tree's config, a parent's, CARGO_HOME's), in any spelling Cargo follows: a key
+#     (`include = "x"`, an array, an array of inline tables), a table `[include]` or `[[include]]`, quoted or not
+#     (`[["include"]]`, `[['include']]`); the included file is not followed, so a name could hide in it;
+#   - an [env] line the parser does not read (a quoted key, [env."NAME"], a multi-line or triple-quoted value, a
+#     stray line), in this tree's config or in a layer;
+#   - a layer file that exists and cannot be read (a name could hide in it).
+# CRLF line endings and a UTF-8 byte-order mark on the first line are read like plain LF files (Cargo accepts both).
+# Parent and home layers are walked from the physical path (pwd -P).
 # Exit 0: all set, or LAN_ADDR_EXAMPLES_OK=1 (CI and example builds, which compile the documentation addresses on
 #   purpose; a real build must NOT set it). Exit 1: names only, never a value: "lan-env: unset: NAME ..." and/or
 #   "lan-env: defined in a parent or home cargo config: NAME ...". Exit 2: no config file, or LAN_VARS unreadable.
@@ -47,7 +52,7 @@ fi
 # parse <file>: "NAME<TAB>VALUE<TAB>FORCE" for every [env] entry of one config file (VALUE may be empty; the last
 # assignment of a name wins; FORCE is 1 only for the bare word true outside a string).
 parse() {
-  awk '
+  LC_ALL=C awk '
   function strval(v,   m) {
     if (v ~ /^\{/) {
       if (match(v, /value[ \t]*=[ \t]*"[^"]*"/) || match(v, /value[ \t]*=[ \t]*'"'"'[^'"'"']*'"'"'/)) {
@@ -69,6 +74,7 @@ parse() {
   function setval(n, v) { names[n] = 1; val[n] = strval(v); if (v ~ /^\{/) frc[n] = isforce(v) }
   function setfrc(n, v) { names[n] = 1; frc[n] = isforce(v) }
   BEGIN { mode = "top" }
+  NR == 1 { sub(/^\357\273\277/, "") }   # a UTF-8 byte-order mark, which Cargo accepts, is not part of the first line
   { sub(/\r$/, "") }
   /^[[:space:]]*\[/ {
     h = $0; sub(/^[[:space:]]*\[/, "", h); sub(/\].*$/, "", h); gsub(/[[:space:]]/, "", h)
@@ -100,7 +106,7 @@ parse() {
 # this check does not follow) or "line N" for an [env] line the parser above cannot read (a quoted key, [env."NAME"],
 # a multi-line or triple-quoted value, a stray line). Line numbers only, never a value.
 unreadable() {
-  awk '
+  LC_ALL=C awk '
   function strip(v) { gsub(/"[^"]*"/, "\"\"", v); gsub(/\047[^\047]*\047/, "\047\047", v); return v }
   function okval(v, w,   t) {            # a complete value: "s", \047s\047, { ... } closed on this line, or a bare true/false
     if (v ~ /^"""/ || v ~ /^\047\047\047/) return 0
@@ -111,11 +117,13 @@ unreadable() {
     return 0
   }
   BEGIN { mode = "top" }
+  NR == 1 { sub(/^\357\273\277/, "") }   # a UTF-8 byte-order mark, which Cargo accepts, is not part of the first line
   { sub(/\r$/, "") }
   /^[ \t]*(#|$)/ { next }
   /^[ \t]*\[/ {
     h = $0; sub(/^[ \t]*\[/, "", h); sub(/\].*$/, "", h); gsub(/[ \t]/, "", h)
-    if (h ~ /^\[?include$/) { print "include"; mode = "other"; next }
+    hq = h; gsub(/["\047]/, "", hq)       # Cargo reads a quoted header ([["include"]]) as the unquoted one
+    if (hq ~ /^\[?include$/) { print "include"; mode = "other"; next }
     if (h == "env") mode = "env"
     else if (h ~ /^env\.[A-Za-z_][A-Za-z0-9_]*$/) mode = "sub"
     else { mode = "other"; if (h ~ /^["\047]?env["\047]?([.]|$)/) print "line " NR }

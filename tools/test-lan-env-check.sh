@@ -280,6 +280,30 @@ if [ "$(id -u)" = 0 ]; then ok "unreadable layer file: skipped as root (root rea
   { [ $RC -eq 1 ] && grep -qi "cannot be read" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "a parent layer file that cannot be read: refused" || bad "unreadable layer: refused (rc=$RC: $OUT)"
   chmod 600 "$work/.cargo/config.toml"; rm -rf "$work/.cargo"
 fi
+# ---- #155 r2: quoted include headers, a byte-order mark, the CR of the value parser
+for hdr in '[["include"]]' "[['include']]"; do
+  mkroot $SIX; printf '%s\npath = "extra.toml"\n' "$hdr" >>"$work/r/.cargo/config.toml"; run
+  { [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "the quoted header $hdr in the repo config: refused" || bad "quoted include header $hdr, repo: refused (rc=$RC: $OUT)"
+done
+mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml $'[["include"]]\npath = "extra.toml"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "a quoted [[\"include\"]] in the home layer: refused" || bad "quoted include header, home layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/home"
+mkroot $SIX; printf '[["other"]]\nx = 1\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a quoted header that is not include is not an include: green" || bad "quoted other header: green (rc=$RC: $OUT)"
+BOM=$(printf '\357\273\277')
+mkroot $SIX; { printf '%s%s\n' "$BOM" 'include = "extra.toml"'; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "a byte-order mark before an include key in the repo config: refused" || bad "BOM before include key, repo: refused (rc=$RC: $OUT)"
+mkroot $SIX; { printf '%s%s\n' "$BOM" '[[include]]'; printf 'path = "extra.toml"\n'; cat "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT"; } && ok "a byte-order mark before [[include]] in the repo config: refused" || bad "BOM before [[include]], repo: refused (rc=$RC: $OUT)"
+mkroot $SIX; { printf '%s%s\n' "$BOM" '[env]'; tail -n +2 "$work/r/.cargo/config.toml"; } >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a byte-order mark before [env] with all six set: green (the value parser reads it)" || bad "BOM before [env]: green (rc=$RC: $OUT)"
+mkroot $SIX; mkdir -p "$work/home"; mkdir -p "$work/home/.cargo"; { printf '%s%s\n' "$BOM" 'include = "extra.toml"'; printf '[env]\nESP_LOG = "x"\n'; } >"$work/home/.cargo/config.toml"; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "a byte-order mark before an include key in the home layer: refused" || bad "BOM before include key, home layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/home"
+# CRLF, example value + force = true while the process holds a real value: the config decides, so it is unset
+mkroot $SIX; sed -i '/^OTA_URL=/d' "$work/r/.cargo/config.toml"; printf 'OTA_URL.value = "192.0.2.5"\nOTA_URL.force = true\n' >>"$work/r/.cargo/config.toml"
+sed -i 's/$/\r/' "$work/r/.cargo/config.toml"; run OTA_URL=real-value
+{ [ $RC -eq 1 ] && grep -q "unset: OTA_URL" <<<"$OUT"; } && ok "a CRLF config with an example value and force = true beats a real process value: unset" || bad "CRLF force row: unset (rc=$RC: $OUT)"
 rm -rf "$work/.cargo"
 mkroot $SIX; run LAN_ADDR_EXAMPLES_OK=1
 [ $RC -eq 0 ] && ok "the examples switch still short-circuits" || bad "switch (rc=$RC)"
