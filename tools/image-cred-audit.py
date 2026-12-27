@@ -15,7 +15,10 @@ repo. It is read exactly, so a blank that would make an entry never match is ref
 - An entry with a leading or trailing blank is refused (exit 2, by line number). To list a value that has one, or
   that starts with `# `, put it in double quotes: `"my pass "` is `my pass `. Quotes are only the wrapper, and a
   value that itself starts and ends with a quote is written `""like this""`.
+- An entry with a quote at one end only is refused (a typo would never match); the wrapped form handles every value.
 - An entry (or an `--allow` value) shorter than 4 bytes is refused: it would match anything, or nothing.
+- A file with a NUL byte or a UTF-16/UTF-32 byte-order mark is refused (exit 2, "encoding"): save it as UTF-8.
+- The summary says how many comment lines were skipped, so an unquoted `# password` that became a comment shows.
 The image is read as bytes and searched for each entry as UTF-8.
 
 What makes the answer trustworthy:
@@ -28,6 +31,8 @@ What makes the answer trustworthy:
 - Output names the deny file's LINE NUMBER, an argument's POSITION and a count, never a value; an unexpected error
   prints only its class name. The log must not become a copy of the secrets.
 
+Known limits: the "wholly inside an allowed occurrence" test is quadratic in the worst case (very many occurrences of a
+very short entry against many allowed occurrences); a real image is nowhere near that.
 Named limits: UTF-8 bytes only (UTF-16, a value with bytes between its characters, a different case, a compressed or
 flash-encrypted image are not found; the positive control catches the last two, since the joined values would not be
 found either). The allowed values are on the command line, so another user of a shared host can read them in the
@@ -46,15 +51,20 @@ class InputError(Exception):
     """A problem with the inputs whose text is safe to print (line numbers and positions only)."""
 
 
+COMMENT = object()
+
+
 def parse_entry(line, no):
-    """The value on one deny-file line, or None for a blank or comment line."""
+    """The value on one deny-file line; None for a blank line, COMMENT for a comment line."""
     if not line.strip():
         return None
     if line == b"#" or line.startswith(b"# "):
-        return None
+        return COMMENT
     if len(line) >= 2 and line.startswith(b'"') and line.endswith(b'"'):
         value = line[1:-1]
     else:
+        if line.startswith(b'"') or line.endswith(b'"'):
+            raise InputError(f"deny file line {no} has a quote at one end only; wrap the whole value in quotes (a value that starts or ends with a quote is written \"\"like this\"\")")
         if line != line.strip():
             raise InputError(f"deny file line {no} has a leading or trailing blank; quote it (\"...\") if it belongs to the value")
         value = line
@@ -64,17 +74,24 @@ def parse_entry(line, no):
 
 
 def read_deny(path):
-    """[(line number, bytes)] from the deny file."""
+    """([(line number, bytes)], number of comment lines skipped) from the deny file."""
     with open(path, "rb") as fh:
         raw = fh.read()
     if raw.startswith(b"\xef\xbb\xbf"):
         raw = raw[3:]
+    # UTF-16 and UTF-32 text is full of NUL bytes (or opens with their byte-order mark): read as UTF-8 it would be
+    # a value that never matches, and the check would say clean. Refuse it.
+    if b"\x00" in raw or raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise InputError("deny file is not plain UTF-8 text (a NUL byte or a UTF-16/UTF-32 mark: encoding); save it as UTF-8")
     entries = []
+    comments = 0
     for no, line in enumerate(re.split(rb"\r\n|\n|\r", raw), 1):
         value = parse_entry(line, no)
-        if value is not None:
+        if value is COMMENT:
+            comments += 1
+        elif value is not None:
             entries.append((no, value))
-    return entries
+    return entries, comments
 
 
 def occurrences(data, value):
@@ -118,7 +135,7 @@ def main(argv, out=print):
     try:
         with open(image, "rb") as fh:
             data = fh.read()
-        entries = read_deny(deny_file)
+        entries, comments = read_deny(deny_file)
     except InputError as e:
         out(f"image-cred-audit: cannot read its inputs ({e})")
         return 2
@@ -145,10 +162,11 @@ def main(argv, out=print):
         if n:
             leaks += 1
             out(f"LEAK: deny file line {no} found in the image ({n} occurrence{'s' if n != 1 else ''})")
+    skipped = f"{comments} comment line{'s' if comments != 1 else ''} skipped"
     if leaks:
-        out(f"image-cred-audit: {leaks} listed value(s) outside the joined network are in the image")
+        out(f"image-cred-audit: {leaks} listed value(s) outside the joined network are in the image ({skipped})")
         return 1
-    out(f"image-cred-audit: clean ({len(entries)} deny entries checked, positive control ok)")
+    out(f"image-cred-audit: clean ({len(entries)} deny entries checked, {skipped}, positive control ok)")
     return 0
 
 

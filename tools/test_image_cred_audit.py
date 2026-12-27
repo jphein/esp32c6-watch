@@ -321,6 +321,11 @@ class T(unittest.TestCase):
         self.assertEqual(code, 2, text)
         self.assertIn("encoding", text)
 
+    def test_a_big_endian_byte_order_mark_alone_is_refused(self):
+        code, text, other = self.raw(self.argv_for(self.img(HOME, OTHER), b"\xfe\xff" + OTHER.encode()))
+        self.assertEqual(code, 2, text)
+        self.assertIn("encoding", text)
+
     def test_a_utf8_deny_file_with_non_ascii_text_is_still_read(self):
         code, text = self.run_audit(self.img(HOME, "caf\u00e9-net"), "caf\u00e9-net\n")
         self.assertEqual(code, 1, text)
