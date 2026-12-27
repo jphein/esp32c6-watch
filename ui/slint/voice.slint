@@ -1,5 +1,6 @@
 import { Theme, PageTitle } from "theme.slint";
 import { OverlaySwallow, BackChevron } from "controls.slint";
+import { EmoteFace } from "emote.slint";
 
 // Voice-to-text screen (push-to-talk → stream mic → transcript back). Standalone
 // overlay-style component, like SoundLevel (MC4) / RadioScanOverlay (RS5). Pure
@@ -19,6 +20,14 @@ export component VoicePage {
     in property <float> level: 0.0;
     in property <string> transcript;
     in property <string> error-text;
+    // The expression face (#10), top right, clear of the chevron and the title. The numbers are
+    // crates/emote's `Emotion::params`; the shell sets them from the voice state.
+    in property <int> face-eyes: 0;
+    in property <int> face-mouth: 0;
+    in property <int> face-open: 0;
+    in property <int> face-brow: 0;
+    in property <bool> face-blush: false;
+    in property <bool> face-tear: false;
     callback ptt-pressed();
     callback ptt-released();
     // Back-chevron / right-swipe close (parity with every other overlay). The
@@ -37,6 +46,18 @@ export component VoicePage {
 
     PageTitle { title: "VOICE"; }
 
+    EmoteFace {
+        x: root.width - self.width - 24px;
+        y: 16px;
+        diameter: 64px;
+        eyes: root.face-eyes;
+        mouth: root.face-mouth;
+        open: root.face-open;
+        brow: root.face-brow;
+        blush: root.face-blush;
+        tear: root.face-tear;
+    }
+
     // Back chevron — shared BackChevron component (controls.slint): one canonical
     // 78x64 placement so overlays never drift. Right-swipe also closes (Rust
     // shell). Sits top-left, clear of the centred PTT button.
@@ -49,7 +70,7 @@ export component VoicePage {
         y: 200px;
         text: "Hold to talk";
         color: Theme.soft;
-        font-size: 22px;
+        font-size: Theme.t-value;
         letter-spacing: 1px;
     }
 
@@ -62,7 +83,7 @@ export component VoicePage {
         y: 200px;
         text: "Connecting\u{2026}";
         color: Theme.dim;
-        font-size: 22px;
+        font-size: Theme.t-value;
         letter-spacing: 1px;
     }
 
@@ -72,7 +93,7 @@ export component VoicePage {
         y: 150px;
         text: "LISTENING";
         color: Theme.accent;
-        font-size: 22px;
+        font-size: Theme.t-value;
         font-weight: 700;
         letter-spacing: 3px;
     }
@@ -110,7 +131,7 @@ export component VoicePage {
         wrap: word-wrap;
         text: root.transcript;
         color: Theme.ink;
-        font-size: 22px;
+        font-size: Theme.t-value;
         font-weight: 600;
     }
 
@@ -201,7 +222,7 @@ export component VoicePage {
             : (root.voice-state == 3 ? "hold to talk again"
             : (root.voice-state == 4 ? "hold to retry" : "press \u{0026} hold"))));
         color: Theme.dim;
-        font-size: 14px;
+        font-size: Theme.t-label;
         letter-spacing: 1px;
     }
 }
