@@ -458,7 +458,7 @@ export component SettingsHub {
 
             VerticalLayout {
                 x: 18px; y: 0; width: 330px;
-                spacing: 4px;
+                spacing: Theme.sp1;
                 StatRow { label: "SIGIL"; value: root.sigil; }
                 StatRow { label: "BUILD"; value: root.build; value-color: Theme.accent; }
                 StatRow { label: "FIRMWARE"; value: root.fw; }
@@ -536,7 +536,7 @@ export component SettingsHub {
             HorizontalLayout {
                 x: (parent.width - 6 * 10px - 5 * 12px) / 2;
                 y: (parent.height - 10px) / 2 - 2px;
-                spacing: 12px;
+                spacing: Theme.sp3;
                 for i in 6: Rectangle {
                     width: 10px; height: 10px; border-radius: 5px;
                     background: root.page == i ? Theme.accent

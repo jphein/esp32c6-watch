@@ -765,7 +765,7 @@ export component WatchShell inherits Window {
         HorizontalLayout {
             x: (parent.width - 5 * 10px - 4 * 12px) / 2;
             y: (parent.height - 10px) / 2 - 2px;
-            spacing: 12px;
+            spacing: Theme.sp3;
             for i in 5: Rectangle {
                 width: 10px; height: 10px; border-radius: 5px;
                 background: root.current-page == i ? Theme.accent
