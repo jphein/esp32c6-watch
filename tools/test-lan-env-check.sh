@@ -203,6 +203,49 @@ mkroot $SIX; layer "$work/home" config.toml $'[env]\nESP_LOG = "x"'; run LAN_ENV
 rm -rf "$work/home"
 mkroot; layer "$work" config.toml $'[env]\nOTA_URL = "x"'; run
 { [ $RC -eq 1 ] && grep -q "parent or home" <<<"$OUT"; } && ok "with nothing set the layer is still named" || bad "layer named when nothing set (rc=$RC)"
+# ---- r6: physical path, include, unreadable [env] lines, the legacy file in CARGO_HOME
+rm -rf "$work/.cargo"
+# a repo reached through a symlink still has the configs above its REAL location
+rm -rf "$work/real" "$work/link"; mkdir -p "$work/real/r/.cargo"
+{ echo '[env]'; for v in $SIX; do echo "$v=\"VAL_$v\""; done; } >"$work/real/r/.cargo/config.toml"
+mkdir -p "$work/real/.cargo"; printf '[env]\nOTA_URL = "x"\n' >"$work/real/.cargo/config.toml"
+ln -s "$work/real/r" "$work/link"
+OUT=$(env -i HOME="$HOME" PATH="$PATH" LAN_ENV_ROOT="$work/link" LAN_ENV_CARGO_HOME="$work/nohome" "$CHECK" 2>&1); RC=$?
+{ [ $RC -eq 1 ] && grep -q OTA_URL <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "a repo reached through a symlink: the config above its real path is found" || bad "symlinked repo: parent layer (rc=$RC)"
+rm -f "$work/real/.cargo/config.toml"
+OUT=$(env -i HOME="$HOME" PATH="$PATH" LAN_ENV_ROOT="$work/link" LAN_ENV_CARGO_HOME="$work/nohome" "$CHECK" 2>&1); RC=$?
+[ $RC -eq 0 ] && ok "the same symlinked repo with nothing above it: green" || bad "symlinked repo, no layer: green (rc=$RC)"
+rm -rf "$work/real" "$work/link"
+# include is not followed: refused, naming the key
+mkroot $SIX; printf 'include = "extra.toml"\n%s' "$(cat "$work/r/.cargo/config.toml")" >"$work/r/.cargo/c.new" && mv "$work/r/.cargo/c.new" "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "include" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "an include key: refused, named, its target not echoed" || bad "include key: refused (rc=$RC)"
+mkroot $SIX; printf 'include = [{ path = "extra.toml", optional = true }]\n%s' "$(cat "$work/r/.cargo/config.toml")" >"$work/r/.cargo/c.new" && mv "$work/r/.cargo/c.new" "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "include" <<<"$OUT"; } && ok "an include array: refused" || bad "include array: refused (rc=$RC)"
+mkroot $SIX; printf '[build]\ninclude = "x"\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a key called include in another table is not the include key: green" || bad "include in another table: green (rc=$RC)"
+# an [env] line the parser cannot read: refused, naming the line number, never the value
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/"SCRY_HOST" = "VAL_Q"/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "line 4" <<<"$OUT" && ! grep -q VAL_Q <<<"$OUT"; } && ok "a quoted key under [env]: refused, line number only" || bad "quoted key: refused (rc=$RC: $OUT)"
+mkroot $SIX; printf '[env."MQTT_BROKER"]\nvalue = "VAL_Q"\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "line 9" <<<"$OUT" && ! grep -q VAL_Q <<<"$OUT"; } && ok "[env.\"NAME\"]: refused, line number only" || bad "quoted sub-table: refused (rc=$RC: $OUT)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST = {\n  value = "VAL_Q",\n  force = true\n}/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "line 4" <<<"$OUT" && ! grep -q VAL_Q <<<"$OUT"; } && ok "a multi-line inline table under [env]: refused, line number only" || bad "multi-line table: refused (rc=$RC: $OUT)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST = """VAL_Q"""/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "line 4" <<<"$OUT"; } && ok "a triple-quoted value under [env]: refused" || bad "triple-quoted value: refused (rc=$RC)"
+mkroot $SIX; printf '[env.OTA_URL]\nvalue = "VAL_Q"\nodd line here\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "line 11" <<<"$OUT"; } && ok "a stray line in an [env.NAME] table: refused" || bad "stray sub-table line: refused (rc=$RC: $OUT)"
+mkroot $SIX; printf '\n[env.SCRY_HOST]\nvalue = "VAL_ok"\nforce = true\nrelative = false\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "negative control: every parsed spelling in one [env] still passes" || bad "parsed spellings: green (rc=$RC: $OUT)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST = { value = "VAL_ok", force = true } # note/;s/^OTA_URL=.*/OTA_URL.value = "VAL_ok"/;s/^MQTT_BROKER=.*/MQTT_BROKER = '"'"'VAL_ok'"'"'/' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "negative control: inline table with a comment, dotted value, literal string: green" || bad "ordinary spellings: green (rc=$RC: $OUT)"
+# the same unreadable-line refusal for a layer that could be hiding a name
+mkroot $SIX; layer "$work" config.toml $'[env]\n"MQTT_BROKER" = "x"'; run
+{ [ $RC -eq 1 ] && grep -q "line 2" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "an unreadable [env] line in a parent layer: refused" || bad "unreadable layer line: refused (rc=$RC: $OUT)"
+rm -rf "$work/.cargo"
+# the legacy file (no .toml) inside CARGO_HOME
+mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config $'[env]\nSTORY_DAEMON_IP = "x"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -q STORY_DAEMON_IP <<<"$OUT"; } && ok "the legacy config file in CARGO_HOME defining a LAN name: refused" || bad "legacy home layer: refused (rc=$RC)"
+rm -rf "$work/home"
 rm -rf "$work/.cargo"
 mkroot $SIX; run LAN_ADDR_EXAMPLES_OK=1
 [ $RC -eq 0 ] && ok "the examples switch still short-circuits" || bad "switch (rc=$RC)"
