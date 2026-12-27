@@ -9,6 +9,11 @@ follows [Keep a Changelog](https://keepachangelog.com/); this project uses
 *Tooling and docs, plus one firmware change (#108, the roamer guard below); fold into the next
 release heading.*
 
+- **Games open again: their framebuffer is half the size (#66, #117).** It stores 4-bit indices into a
+  16-colour palette, so a launch needs one 25,728 B block instead of 51,455 B. Snake, 2048, Maze, Tetris
+  and Flappy stay within 16 colours. World Snake can exceed them with four or more peer colours on
+  screen, so it reserves the player's own colours and approximates the rest.
+
 - **The roamer leaves an AP that gives no lease or reaches nothing (#108, follow-up to #89).**
   Associated with no DHCP lease for 20 s is now a failed attempt (backoff, and that BSSID is
   quarantined for 10 min), not an indefinite wait. After every fresh lease the watch makes one TCP

@@ -613,6 +613,11 @@ const PEER_COLORS: [Rgb565; 8] = [
     Rgb565::new(31, 25, 0),  // amber
 ];
 
+const OWN_BODY: Rgb565 = Rgb565::new(0, 28, 0);
+const OWN_HEAD: Rgb565 = Rgb565::GREEN;
+const HUD_COLOR: Rgb565 = Rgb565::CYAN;
+const LABEL_COLOR: Rgb565 = Rgb565::WHITE;
+
 fn peer_color(id: u8) -> Rgb565 {
     PEER_COLORS[(id % 8) as usize]
 }
@@ -901,7 +906,7 @@ impl WorldSnakeApp {
 
         // Peers: colored body (dim) + head (bright) + id label. Phantom peers
         // flicker ~3 Hz.
-        let label_style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
+        let label_style = MonoTextStyle::new(&FONT_6X10, LABEL_COLOR);
         let mut buf = [Cell::default(); SNAKE_CAP];
         for p in self.peers.active() {
             if !p.alive {
@@ -943,8 +948,8 @@ impl WorldSnakeApp {
         // Self: green body, bright head; phantom flickers, shield gets a halo.
         let phantom = self.active_power() == POWER_PHANTOM;
         if !(phantom && (self.frame / 4) % 2 == 0) {
-            let body_style = PrimitiveStyle::with_fill(Rgb565::new(0, 28, 0));
-            let head_style = PrimitiveStyle::with_fill(Rgb565::GREEN);
+            let body_style = PrimitiveStyle::with_fill(OWN_BODY);
+            let head_style = PrimitiveStyle::with_fill(OWN_HEAD);
             for (i, c) in self.snake.segments().enumerate() {
                 if let Some((px, py)) = cam.world_to_screen(c) {
                     let _ = RoundedRectangle::with_equal_corners(
@@ -958,7 +963,7 @@ impl WorldSnakeApp {
                             EgPoint::new(px - 1, py - 1),
                             Size::new((CELL_PX + 2) as u32, (CELL_PX + 2) as u32),
                         )
-                        .into_styled(PrimitiveStyle::with_stroke(Rgb565::CYAN, 1))
+                        .into_styled(PrimitiveStyle::with_stroke(HUD_COLOR, 1))
                         .draw(d);
                     }
                 }
@@ -979,7 +984,7 @@ impl WorldSnakeApp {
         if p != 0 {
             let _ = write!(s, " {}", power_name(p));
         }
-        let style = MonoTextStyle::new(&FONT_10X20, Rgb565::CYAN);
+        let style = MonoTextStyle::new(&FONT_10X20, HUD_COLOR);
         let _ = Text::with_baseline(s.as_str(), EgPoint::new(8, 12), style, Baseline::Top)
             .draw(d);
         if !self.unix_synced {
@@ -1114,6 +1119,7 @@ impl App for WorldSnakeApp {
         let _ = Rectangle::new(EgPoint::zero(), Size::new(SCREEN_W as u32, SCREEN_H as u32))
             .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK))
             .draw(d);
+        d.reserve_colors(&[OWN_BODY, OWN_HEAD, HUD_COLOR, LABEL_COLOR]);
         // Subtle frame around the world window.
         let _ = Rectangle::new(
             EgPoint::new(VIEW_X - 2, VIEW_Y - 2),

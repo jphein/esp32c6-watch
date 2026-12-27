@@ -53,6 +53,12 @@ impl Framebuffer {
         Some(Self { buf, palette: Palette::new(0), row })
     }
 
+    pub fn reserve_colors(&mut self, colors: &[Rgb565]) {
+        for &color in colors {
+            self.palette.index_of(RawU16::from(color).into_inner());
+        }
+    }
+
     /// Flush the whole frame to the panel: look each palette index up as RGB565 and
     /// nearest-neighbor upscale 2x (each half-res pixel -> a 2x2 panel block).
     /// Each half-res row feeds two consecutive panel rows.
