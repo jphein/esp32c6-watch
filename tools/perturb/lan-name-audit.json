@@ -113,5 +113,10 @@
   "empty list passes again",
   "echo \"lan-names: the pattern list holds no pattern and no @mac: nothing would be checked\" >&2; exit 2",
   "echo \"lan-names: the pattern list holds no pattern and no @mac: nothing would be checked\" >&2; exit 0"
+ ],
+ [
+  "scratch base not made",
+  "mkdir -p \"$sbase\" 2>/dev/null\n",
+  ""
  ]
 ]

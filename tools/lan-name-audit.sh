@@ -32,7 +32,10 @@ fi
 EXC=(':!tools/lan-name-audit.sh' ':!tools/test-lan-name-audit.sh')
 
 # positive control: the matcher must see a planted name in a throwaway tree before it may report "clean"
-ctl=$(mktemp -d "${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/lan-names-ctl.XXXXXX" 2>/dev/null) || { echo "lan-names: no scratch dir" >&2; exit 2; }
+# the scratch base may not exist yet (a fresh CI runner has no ~/.cache): make it, then the throwaway dir inside it
+sbase=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}}
+mkdir -p "$sbase" 2>/dev/null
+ctl=$(mktemp -d "$sbase/lan-names-ctl.XXXXXX" 2>/dev/null) || { echo "lan-names: no scratch dir" >&2; exit 2; }
 trap 'rm -rf "$ctl"' EXIT
 ( cd "$ctl" && git init -q && printf 'a zzcontrolname b\n' >f.txt && git add f.txt \
   && printf 'zzcontrolname\n' >pat && git grep -InEi -f pat -- . | grep -q . ) || { echo "lan-names: positive control failed" >&2; exit 2; }

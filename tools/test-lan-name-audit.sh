@@ -91,6 +91,9 @@ row "a list that starts with a UTF-8 BOM still matches its first pattern" $'\xef
 row "a list with CRLF line endings still matches" $'zzhost\r\nzzdev\r' a.md "on zzdev" 1
 # each must stop for the reason it names: the empty-list exit 2 below it must not stand in for this check
 mkt() { rm -rf "$work/t3"; mkdir -p "$work/t3" && git -C "$work/t3" init -q && printf 'on zzhost\n' >"$work/t3/a.md" && git -C "$work/t3" add a.md; }
+# a scratch base that does not exist yet (a fresh CI runner has no ~/.cache) is made, never a "no scratch dir" stop
+mkt; printf 'zzhost\n' >"$work/list"; out=$(env -u TMPDIR XDG_CACHE_HOME="$work/fresh-cache/sub" LAN_NAMES_FILE="$work/list" LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
+[ $rc -eq 1 ] && grep -q "^NAME a.md:1\$" <<<"$out" && echo "ok   a scratch base that does not exist yet is made" || { echo "FAIL a scratch base that does not exist yet is made (rc=$rc: $(head -1 <<<"$out"))"; fail=1; }
 mkt; out=$(LAN_NAMES_FILE="$work" LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
 [ $rc -eq 2 ] && grep -q "not a readable file" <<<"$out" && echo "ok   a LAN_NAMES_FILE that is a directory is an error" || { echo "FAIL a LAN_NAMES_FILE that is a directory is an error (rc=$rc)"; fail=1; }
 mkt; ln -s "$work/does-not-exist" "$work/t3/.lan-names.local"; out=$(LAN_AUDIT_ROOT="$work/t3" "$AUDIT" 2>&1); rc=$?
