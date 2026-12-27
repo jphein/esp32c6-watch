@@ -43,9 +43,21 @@ def window_warning(watch_s):
 BANNER = "ESP-ROM:esp32c6"
 
 
+# Lines the firmware echoes with UNTRUSTED text in them: a rejected notification (src/notify.rs) and a rejected
+# OTA announce (src/net/ota_http.rs) print the payload that was refused. That text can hold any crash phrase or a
+# boot banner, so such a line is neither a crash nor a boot. Only a line that STARTS with one of these is exempt.
+# Named limit: the firmware prints the payload verbatim, so a payload holding a newline starts a new serial line
+# that no prefix covers; closing that needs the firmware to escape what it echoes (#143).
+ECHO_PREFIXES = ("[NOTIFY] rejected (", "[OTA] announce rejected (")
+
+
+def is_echo(s):
+    return s.lstrip().startswith(ECHO_PREFIXES)
+
+
 def count_banners(s):
     """How many boot banners one serial line holds (the first in a trial is the reset's own boot)."""
-    return s.count(BANNER)
+    return 0 if is_echo(s) else s.count(BANNER)
 
 
 def classify_line(s):
@@ -55,6 +67,8 @@ def classify_line(s):
     `Exception '...'` line is a crash too (the 0x2 task fault prints `Exception 'Instruction access fault'`,
     the release crash `Store/AMO access fault`), so a signature this table has never seen still counts.
     """
+    if is_echo(s):
+        return None
     if "ppRxFragmentProc" in s or "Load access fault" in s:
         return "wifi-panic"
     if "panicked" in s or "access fault" in s or "Exception '" in s:
