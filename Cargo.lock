@@ -1670,6 +1670,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "emote"
+version = "0.1.0"
+
+[[package]]
 name = "endi"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2209,6 +2213,7 @@ dependencies = [
 name = "esp32c6-watch"
 version = "0.12.1"
 dependencies = [
+ "aod-shift",
  "bard-core",
  "cast-core",
  "climate-model",
@@ -2225,6 +2230,7 @@ dependencies = [
  "embedded-io 0.7.1",
  "embedded-io-async 0.7.0",
  "embedded-storage",
+ "emote",
  "esp-alloc",
  "esp-backtrace",
  "esp-bootloader-esp-idf",
