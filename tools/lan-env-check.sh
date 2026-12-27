@@ -69,6 +69,7 @@ parse() {
   function setval(n, v) { names[n] = 1; val[n] = strval(v); if (v ~ /^\{/) frc[n] = isforce(v) }
   function setfrc(n, v) { names[n] = 1; frc[n] = isforce(v) }
   BEGIN { mode = "top" }
+  { sub(/\r$/, "") }
   /^[[:space:]]*\[/ {
     h = $0; sub(/^[[:space:]]*\[/, "", h); sub(/\].*$/, "", h); gsub(/[[:space:]]/, "", h)
     if (h == "env") mode = "env"
@@ -110,9 +111,11 @@ unreadable() {
     return 0
   }
   BEGIN { mode = "top" }
+  { sub(/\r$/, "") }
   /^[ \t]*(#|$)/ { next }
   /^[ \t]*\[/ {
     h = $0; sub(/^[ \t]*\[/, "", h); sub(/\].*$/, "", h); gsub(/[ \t]/, "", h)
+    if (h ~ /^\[?include$/) { print "include"; mode = "other"; next }
     if (h == "env") mode = "env"
     else if (h ~ /^env\.[A-Za-z_][A-Za-z0-9_]*$/) mode = "sub"
     else { mode = "other"; if (h ~ /^["\047]?env["\047]?([.]|$)/) print "line " NR }
@@ -176,6 +179,8 @@ done
 # The other config layers Cargo reads: refused when one defines a LAN name (names only).
 layered=
 layerbad=
+layerinc=
+layerunread=
 chome=${LAN_ENV_CARGO_HOME:-${CARGO_HOME:-$HOME/.cargo}}
 files=()
 d=$(dirname "$proot")
@@ -184,8 +189,13 @@ files+=("$chome/config.toml" "$chome/config")
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue
   [ "$(readlink -f "$f")" = "$(readlink -f "$cfg")" ] && continue
+  if [ ! -r "$f" ]; then layerunread=1; refuse=1; continue; fi   # it exists and cannot be read: a name could hide in it
   while IFS= read -r u; do
-    [ -n "$u" ] && { layerbad="$layerbad line ${u#line }"; refuse=1; }
+    case "$u" in
+      "") ;;
+      include) layerinc=1; refuse=1 ;;
+      *) layerbad="$layerbad line ${u#line }"; refuse=1 ;;
+    esac
   done < <(unreadable "$f")
   for n in $(parse "$f" | cut -f1); do
     for v in $vars; do [ "$n" = "$v" ] && case " $layered " in *" $v "*) ;; *) layered="$layered $v" ;; esac; done
@@ -194,6 +204,8 @@ done
 [ -z "$missing" ] && [ -z "$layered" ] && [ -z "$refuse" ] && exit 0
 [ -n "$missing" ] && echo "lan-env: unset:$missing"
 [ -n "$layered" ] && echo "lan-env: defined in a parent or home cargo config:$layered"
+[ -n "$layerinc" ] && echo "lan-env: a parent or home cargo config has an include, which this check does not follow: remove it"
+[ -n "$layerunread" ] && echo "lan-env: a parent or home cargo config exists but cannot be read: fix its permissions or remove it"
 [ -n "$layerbad" ] && echo "lan-env: a parent or home cargo config has an [env] line this check cannot read:$layerbad"
 echo "lan-env: an unset name falls back to a documentation address that routes nowhere (an empty or example value counts as unset). Set them in .cargo/config.toml [env]" \
      "(see .cargo/config.example.toml); LAN_ADDR_EXAMPLES_OK=1 only for CI and example builds. Cargo merges every parent and home config: define the names only in this tree's .cargo/config.toml." >&2
