@@ -83,6 +83,9 @@ row "multi-line 172.15 is green"          k.rs $'let a = [\n    172,\n    15,\n 
 row "multi-line 172.32 is green"          k.rs $'let a = [\n    172,\n    32,\n    0,\n    1,\n];' 0
 row "multi-line 10/8 with a nonzero second octet is red" k.rs $'let a = [\n    10,\n    200,\n    0,\n    1,\n];' 1
 row "multi-line 192.169 is green"         k.rs $'let a = [\n    192,\n    169,\n    0,\n    1,\n];' 0
+row "a nested block comment hides nothing (Rust nests them)" k.rs $'let a = [\n    10, /* outer /* inner */ still a comment */\n    0,\n    6,\n    107,\n];' 1
+row "a doubly nested comment between elements is red" k.rs $'let a = [10, /* /* */ */ 0, 6, 107];' 1
+row "a comment opened inside a comment, read without nesting, still shows the address" k.rs $'let a = [ /* a /* b */\n    10,\n    0,\n    6,\n    107,\n];' 1
 row "a one-line array with a block comment inside is red" k.rs 'let ip = [10, /* net */ 0, 6, 107];' 1
 row "a one-line call with a block comment inside is red" k.rs 'let ip = Ipv4Addr::new(192, /* x */ 168, 1, 7);' 1
 row "a one-line array with a block comment, documentation range, is green" k.rs 'let ip = [192, /* x */ 0, 2, 107];' 0
@@ -106,4 +109,15 @@ if "$AUDIT" >/dev/null 2>&1; then echo "ok   the audit is clean on this reposito
 for k in "reason" "decimal integer" "three-octet CIDR" "IPv6" "concatenat" "mixed hex and decimal" "binary file" "ok-bytes"; do
   if sed -n '1,/^set -u/p' "$AUDIT" | grep -qi "$k"; then echo "ok   the audit header documents: $k"; else echo "FAIL the audit header documents: $k"; fail=1; fi
 done
+slow() {  # slow <name> <generator-command-producing-the-file-content> : the audit must finish within 8 s and report clean
+  local name=$1 gen=$2 t="$work/t" rc
+  rm -rf "$t"; mkdir -p "$t" && git -C "$t" init -q || exit 2
+  eval "$gen" >"$t/big.rs"; git -C "$t" add -f big.rs >/dev/null 2>&1
+  LAN_AUDIT_ROOT="$t" timeout -k 2 8 "$AUDIT" >/dev/null 2>&1; rc=$?
+  if [ "$rc" -eq 0 ]; then echo "ok   $name"; else echo "FAIL $name (rc=$rc; 124/137 = too slow)"; fail=1; fi
+}
+slow "200 kB of (/* finishes in time" 'head -c 200000 /dev/zero | tr "\0" "x" | sed "s/xxx/(\/*/g"'
+slow "200 kB of ([ then //  finishes in time" 'head -c 200000 /dev/zero | tr "\0" "x" | sed "s/xxx/([\/\//g"'
+slow "200 kB of ( then #  finishes in time" 'head -c 200000 /dev/zero | tr "\0" "x" | sed "s/xx/(#/g"'
+slow "200 kB of nested openers then closers finishes in time" 'head -c 100000 /dev/zero | tr "\0" "x" | sed "s/xx/\/*/g"; head -c 100000 /dev/zero | tr "\0" "x" | sed "s/xx/*\//g"'
 exit $fail

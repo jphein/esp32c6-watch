@@ -17,7 +17,7 @@ mkroot() {   # mkroot <vars-to-set...>: config.toml [env] with those vars; value
   { echo '[env]'; echo 'ESP_LOG="info"'; for v in "$@"; do echo "$v=\"VAL_$v\""; done; } >"$work/r/.cargo/config.toml"
 }
 run() {   # run <env-assignments...>: runs the check in the throwaway root; sets OUT and RC
-  OUT=$(env -i HOME="$HOME" PATH="$PATH" LAN_ENV_ROOT="$work/r" "$@" "$CHECK" 2>&1); RC=$?
+  OUT=$(env -i HOME="$HOME" PATH="$PATH" LAN_ENV_ROOT="$work/r" LAN_ENV_CARGO_HOME="$work/nohome" "$@" "$CHECK" 2>&1); RC=$?
 }
 mkroot; run
 [ $RC -eq 1 ] && ok "nothing set: red" || bad "nothing set: red (rc=$RC)"
@@ -92,7 +92,7 @@ mkroot $SIX; run MQTT_BROKER=mqtt.example.org
 mkroot SCRY_HOST; sed -i 's|^SCRY_HOST=.*|SCRY_HOST="192.0.2.5:7787"|' "$work/r/.cargo/config.toml"; run OTA_URL=x MQTT_BROKER=x STT_BRIDGE_IP=x STORY_DAEMON_HOST=x STORY_DAEMON_IP=x SCRY_HOST=real-host.lan
 [ $RC -eq 0 ] && ok "a real process value beats an example config value: green" || bad "real process over example config: green (rc=$RC)"
 mkroot $SIX; run MQTT_BROKER=
-[ $RC -eq 0 ] && ok "an empty process value is not set (Cargo falls back to the config): green" || bad "empty process value: green (rc=$RC)"
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "a set-but-empty process value is used as empty (Cargo does): unset, red" || bad "empty process value: red (rc=$RC)"
 mkroot OTA_URL SCRY_HOST MQTT_BROKER STT_BRIDGE_IP STORY_DAEMON_IP; run STORY_DAEMON_HOST=story.example
 { [ $RC -eq 1 ] && grep -q STORY_DAEMON_HOST <<<"$OUT"; } && ok "an example value in the process env counts as unset: red" || bad "example value in env: red (rc=$RC)"
 mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="198.18.0.9:7787"/' "$work/r/.cargo/config.toml"; run
@@ -139,4 +139,61 @@ grep -q 'unset_warnings' build.rs && ok "build.rs emits the warnings" || bad "bu
 for v in $SIX; do
   if grep -q "\"$v\"" crates/build-addr/src/lib.rs && grep -rq "option_env!(\"$v\")" src; then ok "$v: in LAN_VARS and read by option_env!"; else bad "$v: in LAN_VARS and read by option_env!"; fi
 done
+# ---- Cargo's precedence: [env] force = true makes the config win, even over an empty process value
+cfgset() {  # cfgset <NAME> <toml-line(s)>: replace NAME's line in the config
+  sed -i "/^$1=/d;/^$1\./d" "$work/r/.cargo/config.toml"; printf '%s\n' "$2" >>"$work/r/.cargo/config.toml"
+}
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "real-broker.lan", force = true }'; run MQTT_BROKER=192.0.2.9
+[ $RC -eq 0 ] && ok "force = true: the config decides, an example process value is ignored: green" || bad "force over example process value: green (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "real-broker.lan", force = true }'; run MQTT_BROKER=
+[ $RC -eq 0 ] && ok "force = true: the config decides, an empty process value is ignored: green" || bad "force over empty process value: green (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "192.0.2.9", force = true }'; run MQTT_BROKER=real-broker.lan
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "force = true with an example config value: unset even when the process value is real: red" || bad "force with example config value: red (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "", force = true }'; run MQTT_BROKER=real-broker.lan
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "force = true with an empty config value: unset: red" || bad "force with empty config value: red (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "real-broker.lan", force = false }'; run MQTT_BROKER=192.0.2.9
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "force = false: the process value wins, an example there is unset: red" || bad "force=false over example process value: red (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "real-broker.lan", force = false }'; run MQTT_BROKER=
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "force = false: an empty process value is used as empty: red" || bad "force=false over empty process value: red (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "real-broker.lan", force = false }'; run MQTT_BROKER=other-broker.lan
+[ $RC -eq 0 ] && ok "force = false: a real process value: green" || bad "force=false with real process value: green (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "real-broker.lan", force = true } # forced'; run MQTT_BROKER=192.0.2.9
+[ $RC -eq 0 ] && ok "force = true followed by a comment is still force: green" || bad "force with trailing comment: green (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER $'[env.MQTT_BROKER]\nvalue = "real-broker.lan"\nforce = true'; run MQTT_BROKER=192.0.2.9
+[ $RC -eq 0 ] && ok "[env.NAME] with force = true: the config decides: green" || bad "sub-table force: green (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER $'[env.MQTT_BROKER]\nforce = true\nvalue = "real-broker.lan"'; run MQTT_BROKER=
+[ $RC -eq 0 ] && ok "[env.NAME] with force before value: the config decides: green" || bad "sub-table force first: green (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER $'MQTT_BROKER.value = "real-broker.lan"\nMQTT_BROKER.force = true'; run MQTT_BROKER=192.0.2.9
+[ $RC -eq 0 ] && ok "NAME.value with NAME.force = true: the config decides: green" || bad "dotted force: green (rc=$RC)"
+mkroot $SIX; cfgset MQTT_BROKER 'MQTT_BROKER = { value = "real-broker.lan", force = "true" }'; run MQTT_BROKER=192.0.2.9
+{ [ $RC -eq 1 ] && grep -q MQTT_BROKER <<<"$OUT"; } && ok "force = \"true\" (a string) is not force: the process value wins: red" || bad "string force: red (rc=$RC)"
+mkroot $SIX; run MQTT_BROKER=real-broker.lan
+[ $RC -eq 0 ] && ok "no force, real process value: green" || bad "no force real process value: green (rc=$RC)"
+
+# ---- the other config layers Cargo reads (a parent directory's .cargo/config.toml, then $CARGO_HOME's)
+layer() {  # layer <dir> <file-name> <body>
+  mkdir -p "$1/.cargo"; printf '%s\n' "$3" >"$1/.cargo/$2"
+}
+mkroot $SIX; layer "$work" config.toml $'[env]\nOTA_URL = "http://elsewhere.lan/x"'; run
+{ [ $RC -eq 1 ] && grep -q OTA_URL <<<"$OUT" && grep -qi "parent or home" <<<"$OUT" && ! grep -q elsewhere <<<"$OUT"; } && ok "a parent directory's cargo config defining a LAN name: refused, name only" || bad "parent layer: refused (rc=$RC)"
+rm -rf "$work/.cargo"
+mkroot $SIX; layer "$work" config $'[env]\nSCRY_HOST = "x"'; run
+{ [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "a parent directory's legacy .cargo/config is read too: refused" || bad "legacy parent layer: refused (rc=$RC)"
+rm -rf "$work/.cargo"
+mkroot $SIX; layer "$work" config.toml $'[env]\nESP_LOG = "debug"'; run
+[ $RC -eq 0 ] && ok "a parent layer that sets only an unrelated variable: green" || bad "unrelated parent layer: green (rc=$RC)"
+rm -rf "$work/.cargo"
+mkroot $SIX; layer "$work" config.toml $'[build]\ntarget = "x"'; run
+[ $RC -eq 0 ] && ok "a parent layer with no [env]: green" || bad "parent layer without env: green (rc=$RC)"
+rm -rf "$work/.cargo"
+mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml $'[env]\nSTT_BRIDGE_IP = "x"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -q STT_BRIDGE_IP <<<"$OUT"; } && ok "the home cargo config defining a LAN name: refused" || bad "home layer: refused (rc=$RC)"
+mkroot $SIX; layer "$work/home" config.toml $'[env]\nESP_LOG = "x"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+[ $RC -eq 0 ] && ok "the home cargo config with an unrelated [env]: green" || bad "unrelated home layer: green (rc=$RC)"
+rm -rf "$work/home"
+mkroot; layer "$work" config.toml $'[env]\nOTA_URL = "x"'; run
+{ [ $RC -eq 1 ] && grep -q "parent or home" <<<"$OUT"; } && ok "with nothing set the layer is still named" || bad "layer named when nothing set (rc=$RC)"
+rm -rf "$work/.cargo"
+mkroot $SIX; run LAN_ADDR_EXAMPLES_OK=1
+[ $RC -eq 0 ] && ok "the examples switch still short-circuits" || bad "switch (rc=$RC)"
 exit $fail
