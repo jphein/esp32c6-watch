@@ -32,6 +32,28 @@ row "bare octet array [192, 168, ..] is red"  h.rs "f([192, 168, 1, 7], 80)" 1
 row "bare octet array 172.20 is red"  h.rs "f([172, 20, 0, 1])" 1
 row "bare octet array 192.0.2 is green"  h.rs "let ip = [192, 0, 2, 107];" 0
 row "a longer numeric array is green"  i.rs "let span = [10, 11, 12, 13, 14, 15, 16, 17];" 0
+row "spaces around the dots are red"        j.md  "host 10 . 1 . 2 . 3 here" 1
+row "spaces after the dots are red"         j.md  "host 192. 168. 1. 7" 1
+row "leading zeros are red"                 j.md  "host 010.001.002.003" 1
+row "leading zeros, 192.168, are red"       j.md  "host 192.168.001.007" 1
+row "leading zeros, 172.16, are red"        j.md  "host 172.016.000.001" 1
+row "dotted hex 10/8 is red"                j.md  "host 0x0a.0x01.0x02.0x03" 1
+row "dotted hex 192.168 is red"             j.md  "host 0xC0.0xA8.0x01.0x07" 1
+row "dotted hex 172.16/12 is red"           j.md  "host 0xac.0x10.0x00.0x01" 1
+row "hex integer 10/8 is red"               j.rs  "let ip = 0x0a010203;" 1
+row "hex integer 192.168 is red"            j.rs  "let ip = 0xC0A80107;" 1
+row "hex integer 172.16/12 is red"          j.rs  "let ip = 0xac100001;" 1
+row "hex octet array 10/8 is red"           j.rs  "let ip = [0x0a, 0x00, 0x06, 0x6b];" 1
+row "hex octet array 192.168 is red"        j.rs  "let ip = [0xc0, 0xa8, 0x01, 0x07];" 1
+row "hex octet array 172.16/12 is red"      j.rs  "let ip = [0xAC, 0x10, 0x00, 0x01];" 1
+row "multi-line octet array is red"         k.rs  $'let ip = [\n    10,\n    0,\n    6,\n    107,\n];' 1
+row "multi-line new( call is red"           k.rs  $'let ip = Ipv4Address::new(\n    192,\n    168,\n    1,\n    7,\n);' 1
+row "multi-line 172.16/12 call is red"      k.rs  $'let ip = Ipv4Addr::new(\n    172, 20,\n    0, 1);' 1
+row "a multi-line 8-number array is green"  k.rs  $'let span: [u16; 8] = [\n  10, 11,\n  12, 13, 14, 15, 16, 17,\n];' 0
+row "a multi-line RFC 5737 array is green"  k.rs  $'let ip = [\n    192,\n    0,\n    2,\n    107,\n];' 0
+row "a short hex number is green"           j.rs  "let x = 0x0a; let y = 0x0a0b;" 0
+row "a longer hex array is green"           j.rs  "let x = [0x0a, 0x0b, 0x0c, 0x0d, 0x0e];" 0
+row "a hex colour is green"                 j.md  "color #0a0a0a0a and 0xff0000" 0
 row "RFC 5737 192.0.2 is green"       d.md        "mqtt 192.0.2.10:1883" 0
 row "RFC 5737 comma form is green"    d.rs        "Ipv4Address::new(192, 0, 2, 11)" 0
 row "a version string is green"       e.md        "ota 1.10.0.0.9 and v110.1.2.3" 0

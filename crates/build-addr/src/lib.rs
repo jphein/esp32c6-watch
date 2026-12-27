@@ -49,3 +49,12 @@ pub const fn ipv4(s: &str) -> [u8; 4] {
         None => panic!("bad IPv4 address in the build environment (need four dotted octets, each 0..=255)"),
     }
 }
+
+/// The build variables whose unset state means a documentation address is compiled in (stub: the next commit
+/// fills it in).
+pub const LAN_VARS: &[&str] = &[];
+
+/// Write one `cargo:warning=` line per unset (or empty) variable of [`LAN_VARS`]; returns how many (stub).
+pub fn unset_warnings<'a>(_get: impl Fn(&str) -> Option<&'a str>, _out: &mut impl core::fmt::Write) -> Result<usize, core::fmt::Error> {
+    Ok(0)
+}
