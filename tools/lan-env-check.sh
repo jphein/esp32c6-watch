@@ -9,7 +9,8 @@
 #     [env]  NAME = "v"  |  NAME = { value = "v", force = true }  |  NAME.value = "v"
 #     env.NAME = "v"   (top level, before any table)          [env.NAME]  value = "v"
 # A value that is itself a documentation placeholder (an address in 192.0.2.0/24, 198.51.100.0/24 or
-# 203.0.113.0/24, or a host name ending .example, .invalid or .test) counts as UNSET: copying the example config
+# 203.0.113.0/24, or a host name ending .example, .invalid or .test, or example.com/.net/.org and their
+# subdomains, a trailing dot ignored) counts as UNSET: copying the example config
 # without editing it must not pass. The same rule is build_addr::is_example, which build.rs uses for its warning.
 #
 # Exit 0: all set, or LAN_ADDR_EXAMPLES_OK=1 (CI and example builds, which compile the documentation addresses on
@@ -65,14 +66,20 @@ pairs=$(awk '
 # A documentation placeholder is not a setting (RFC 5737 ranges, reserved example host names).
 is_example() {
   grep -qE '(^|[^0-9.])(192\.0\.2|198\.51\.100|203\.0\.113)\.[0-9]{1,3}([^0-9]|$)' <<<"$1" && return 0
-  local h=${1#*://}; h=${h%%[:/?#]*}; h=${h,,}
-  case "$h" in ?*.example|?*.invalid|?*.test) return 0 ;; esac
+  local h=${1#*://}; h=${h%%[:/?#]*}; h=${h,,}; h=${h%.}
+  case "$h" in ?*.example|?*.invalid|?*.test|example.com|example.net|example.org|?*.example.com|?*.example.net|?*.example.org) return 0 ;; esac
   return 1
 }
 missing=
 for v in $vars; do
   val=${!v:-}
-  if [ -n "$val" ] && ! is_example "$val"; then continue; fi
+  # A non-empty process value is the one Cargo builds with (a config [env] entry only fills in what the process
+  # env lacks, unless it says force = true), so it decides alone: an example there is unset even when the config
+  # holds a real value.
+  if [ -n "$val" ]; then
+    is_example "$val" && missing="$missing $v"
+    continue
+  fi
   cv=$(awk -F'\t' -v n="$v" '$1 == n { sub(/^[^\t]*\t/, ""); print }' <<<"$pairs" | tail -n 1)
   if [ -n "$cv" ] && ! is_example "$cv"; then continue; fi
   missing="$missing $v"

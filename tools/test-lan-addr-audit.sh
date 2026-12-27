@@ -77,6 +77,16 @@ row "multi-line array with a line comment per element is red"  k.rs  $'let ip = 
 row "multi-line array with a block comment between elements is red" k.rs $'let ip = [\n    10, /* a */\n    0,\n    /* b\n       c */ 6,\n    107,\n];' 1
 row "multi-line array with an attribute line between elements is red" k.rs $'let ip = [\n    10,\n    #[cfg(any())]\n    0,\n    6,\n    107,\n];' 1
 row "multi-line new( call with comments is red"    k.rs  $'let ip = Ipv4Address::new(\n    192, // a\n    168, // b\n    1,\n    7, // c\n);' 1
+row "multi-line 172.16 low edge is red"   k.rs $'let a = [\n    172,\n    16,\n    0,\n    1,\n];' 1
+row "multi-line 172.31 high edge is red"  k.rs $'let a = [\n    172,\n    31,\n    0,\n    1,\n];' 1
+row "multi-line 172.15 is green"          k.rs $'let a = [\n    172,\n    15,\n    0,\n    1,\n];' 0
+row "multi-line 172.32 is green"          k.rs $'let a = [\n    172,\n    32,\n    0,\n    1,\n];' 0
+row "multi-line 10/8 with a nonzero second octet is red" k.rs $'let a = [\n    10,\n    200,\n    0,\n    1,\n];' 1
+row "multi-line 192.169 is green"         k.rs $'let a = [\n    192,\n    169,\n    0,\n    1,\n];' 0
+row "a one-line array with a block comment inside is red" k.rs 'let ip = [10, /* net */ 0, 6, 107];' 1
+row "a one-line call with a block comment inside is red" k.rs 'let ip = Ipv4Addr::new(192, /* x */ 168, 1, 7);' 1
+row "a one-line array with a block comment, documentation range, is green" k.rs 'let ip = [192, /* x */ 0, 2, 107];' 0
+row "a hash comment inside a multi-line array is red" k.py $'ip = [\n    10,  # net\n    0,\n    6,\n    107,\n]' 1
 row "a comment between the elements of a documentation-range array is green" k.rs $'let ip = [\n    192, // a\n    0,\n    2,\n    107,\n];' 0
 row "a comment between the elements of an 8-number array is green" k.rs $'let a = [\n    10, // a\n    11, 12, 13, 14, 15, 16, 17,\n];' 0
 row "a url before the bracket on the same line does not hide a multi-line array" k.rs $'let u = "http://x"; let a = [\n    10,\n    0,\n    6,\n    107,\n];' 1

@@ -123,6 +123,7 @@ fn reserved_example_hosts_count_as_unset() {
         "host.example.com",
         "x.example.org",
         "EXAMPLE.NET",
+        "X.Example.Org",
         "example.com.",
         "http://example.com:8093/x",
         "h.test.",

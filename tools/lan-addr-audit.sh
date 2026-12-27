@@ -22,7 +22,7 @@
 # call; percent-encoded dots; a binary file (grep -I); 100.64/10, 169.254/16 and 127/8 (not RFC 1918); host
 # names and network-layout words (a separate PR).
 # FALSE POSITIVES the byte-shaped patterns give: an ARGB constant (0xC0A80000), a mask, a CRC polynomial, a hash
-# fragment, a lookup table ([10, 20, 30, 40]). Put `lan-audit: ok-bytes` in a comment on that LINE: it hides the
+# fragment, a lookup table ([10, 20, 30, 40]). Put `lan-audit: ok-bytes <reason>` in a comment on that LINE (the reason, three or more characters, is required; a bare marker hides nothing): it hides the
 # hex-integer, hex-array and decimal-array findings of that line only. It does NOT hide a dotted address, spaced
 # dots, dotted hex or a new(...) call on the same line, and it is not read by the multi-line helper.
 set -u
@@ -56,13 +56,17 @@ printf 'x 0x0a, 0x0a0b, 0xff0000, [0x0a, 0x0b, 0x0c, 0x0d, 0x0e]' | grep -iqE -e
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "audit: not a git tree" >&2; exit 2; }
 # Cargo.lock holds crate versions, and the audit and its rows carry private-range addresses ON PURPOSE (the
 # positive controls and the rows that must go red), so those paths (and the multi-line helper, whose self-test holds multi-line samples) are not scanned by git grep.
+# A marker counts only with a reason after it: `lan-audit: ok-bytes <reason>`, whitespace first and at least three
+# non-space characters (so a bare marker, `ok-bytes:`, `ok-bytes x` and `ok-bytes */` hide nothing). Read on the
+# line's content, never on the file name.
 MARK='lan-audit: ok-bytes'
+unmarked() { awk -F: -v m="$MARK" '{ c = $0; sub(/^[^:]*:[^:]*:/, "", c); i = index(c, m); if (i) { r = substr(c, i + length(m)); if (r ~ /^[ \t]+[^ \t]{3}/) next } print }'; }
 EXC=(':!Cargo.lock' ':!tools/lan-addr-audit.sh' ':!tools/test-lan-addr-audit.sh' ':!tools/lan-addr-multiline.py')
 out=$(
   { git grep -InE -e "$RE" -e "$RE2" -- . "${EXC[@]}" | cut -d: -f1,2                      # dotted and new(...): never markable
     git grep -InEi -e "$RE4" -- . "${EXC[@]}" | cut -d: -f1,2                               # dotted hex: never markable
-    git grep -InE -e "$RE3" -- . "${EXC[@]}" | grep -vF "$MARK" | cut -d: -f1,2             # [a, b, c, d]: the marker may hide it
-    git grep -InEi -e "$RE5" -e "$RE6" -- . "${EXC[@]}" | grep -vF "$MARK" | cut -d: -f1,2  # hex integer / hex array: the marker may hide it
+    git grep -InE -e "$RE3" -- . "${EXC[@]}" | unmarked | cut -d: -f1,2             # [a, b, c, d]: the marker may hide it
+    git grep -InEi -e "$RE5" -e "$RE6" -- . "${EXC[@]}" | unmarked | cut -d: -f1,2  # hex integer / hex array: the marker may hide it
     python3 -I "$HERE/lan-addr-multiline.py"   # git grep is line-based: this half reads files whole
   } | sort -u)
 [ -z "$out" ] && exit 0

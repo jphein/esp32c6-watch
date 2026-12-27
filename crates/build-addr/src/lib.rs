@@ -63,7 +63,7 @@ pub const LAN_VARS: &[&str] = &[
 
 /// True for a value that is a documentation placeholder, not a setting: it holds an IPv4 address in an RFC 5737
 /// range (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24), or its host name ends in a reserved label (`.example`,
-/// `.invalid`, `.test`, RFC 2606). A build that "sets" one of these still dials nowhere.
+/// `.invalid`, `.test`) or is example.com/.net/.org or under one (RFC 2606), a trailing dot ignored. A build that "sets" one of these still dials nowhere.
 pub fn is_example(v: &str) -> bool {
     has_doc_addr(v.as_bytes()) || has_reserved_host(v)
 }
@@ -101,9 +101,25 @@ fn has_reserved_host(v: &str) -> bool {
         None => v,
     };
     let end = rest.find([':', '/', '?', '#']).unwrap_or(rest.len());
-    let host = rest[..end].as_bytes();
+    let mut host = rest[..end].as_bytes();
+    if host.ends_with(b".") {
+        host = &host[..host.len() - 1];
+    }
+    // reserved labels (RFC 2606): anything under .example, .invalid, .test
     for tail in [&b".example"[..], b".invalid", b".test"] {
         if host.len() > tail.len() && host[host.len() - tail.len()..].eq_ignore_ascii_case(tail) {
+            return true;
+        }
+    }
+    // reserved names: example.com, example.net, example.org and everything under them
+    for name in [&b"example.com"[..], b"example.net", b"example.org"] {
+        if host.eq_ignore_ascii_case(name) {
+            return true;
+        }
+        if host.len() > name.len() + 1
+            && host[host.len() - name.len() - 1] == b'.'
+            && host[host.len() - name.len()..].eq_ignore_ascii_case(name)
+        {
             return true;
         }
     }

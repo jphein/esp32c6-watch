@@ -26,6 +26,8 @@ target = "riscv32imac-unknown-none-elf"
 # Unset, each falls back to an RFC 5737 documentation address that routes nowhere
 # (a build without them fails closed). Real addresses stay in .cargo/config.toml.
 # tools/preflight.sh refuses to run while any of the six is unset, empty or still an example value (an address in
-# 192.0.2.0/24, 198.51.100.0/24 or 203.0.113.0/24, or a .example/.invalid/.test host; it prints the names, never a value),
+# 192.0.2.0/24, 198.51.100.0/24 or 203.0.113.0/24, or a .example/.invalid/.test host, or example.com/.net/.org; it prints the names, never a value),
+# A variable already set in the process environment wins over this file (Cargo keeps it), and the check reads it first:
+# an example value there is refused even when this file holds a real one. Unset it, or set it to the real value.
 # and build.rs warns for each one in a plain cargo build. LAN_ADDR_EXAMPLES_OK=1 turns the refusal off for CI and
 # example builds; a real firmware build must NOT set it.
