@@ -8,3 +8,4 @@ __pycache__/
 # and includes a vendored third-party checkout that must never be committed here.
 scratch/
 tmp/
+/.lan-names.local
