@@ -271,6 +271,13 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
     fail "lan-env-check rows"
     grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
   fi
+  note "config [env] change rebuilds (tools/test-env-rebuild.sh)"
+  if audit=$(tools/test-env-rebuild.sh 2>&1); then
+    pass "cargo rebuilds when a .cargo/config.toml [env] value changes: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "config [env] change is not rebuilt"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
   note "LAN audit rows (tools/test-lan-addr-audit.sh)"
   if audit=$(tools/test-lan-addr-audit.sh 2>&1); then
     pass "lan-addr-audit: $(grep -c '^ok' <<<"$audit") rows"
