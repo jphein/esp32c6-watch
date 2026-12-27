@@ -10,7 +10,7 @@ HOW AN AGENT RUNS IT
 --------------------
 1. Build + flash a debug build (the device owner flashes; the feature is on by
    default so a normal build includes the console):
-       fambuild build --release --bin esp32c6-watch     # build on familiar
+       fambuild build --release --bin esp32c6-watch     # build on the build host
        espflash flash --chip esp32c6 --port /dev/ttyACM3 --monitor <elf>
    On boot the firmware prints `[DBGCON] ready`.
 

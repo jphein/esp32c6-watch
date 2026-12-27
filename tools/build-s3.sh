@@ -31,15 +31,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TRIPLE=xtensa-esp32s3-none-elf
+. tools/hosts-env.sh
+BH="${BUILD_HOST:?set BUILD_HOST (tools/hosts.example.env)}"
 
 # Sync through fambuild's own rsync path (worktree isolation, config fallback,
 # sigil hash hand-off) by running a no-op check first would double-build; do
 # the same steps it does, minimally:
 HASH="$(bash tools/build_hash.sh 2>/dev/null || echo unknown)"
 rsync -az --delete --mkpath --exclude '/target' --exclude '/.git' --exclude '.claude' \
-    ./ "familiar:fambuild/esp32c6-watch/" >&2
+    ./ "$BH:fambuild/esp32c6-watch/" >&2
 if [ -f .cargo/config.toml ]; then
-    rsync -az .cargo/config.toml familiar:fambuild/esp32c6-watch/.cargo/config.toml >&2
+    rsync -az .cargo/config.toml "$BH:fambuild/esp32c6-watch/.cargo/config.toml" >&2
 fi
 
 # The ui/cyd scene builds since the CydBacklightToggle workaround (the
@@ -51,14 +53,14 @@ SCRY_ENV=""
 if [ -n "${SCRY_TOKEN:-}" ]; then SCRY_ENV="$SCRY_ENV SCRY_TOKEN='$SCRY_TOKEN'"; fi
 if [ -n "${SCRY_HOST:-}" ]; then SCRY_ENV="$SCRY_ENV SCRY_HOST='$SCRY_HOST'"; fi
 
-ssh familiar "cd ~/fambuild/esp32c6-watch \
+ssh "$BH" "cd ~/fambuild/esp32c6-watch \
   && export PATH=\$HOME/.cargo/bin:\$PATH && source ~/export-esp.sh \
   && export RUSTFLAGS='' CARGO_PROFILE_RELEASE_OPT_LEVEL=2 WATCH_BUILD_HASH='$HASH'$SCRY_ENV \
   && cargo +esp build --release --no-default-features --features board-esp32s3-cyd \
        --target $TRIPLE --bin esp32c6-watch $*"
 
 mkdir -p "target/$TRIPLE/release"
-rsync -az "familiar:fambuild/esp32c6-watch/target/$TRIPLE/release/esp32c6-watch" \
+rsync -az "$BH:fambuild/esp32c6-watch/target/$TRIPLE/release/esp32c6-watch" \
     "target/$TRIPLE/release/esp32c6-watch" >&2
 echo "fetched target/$TRIPLE/release/esp32c6-watch" >&2
 grep -a -o 'WSIGIL:[^|]*|[^|]*|v[0-9][0-9.]*' "target/$TRIPLE/release/esp32c6-watch" | head -1

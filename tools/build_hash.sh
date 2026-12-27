@@ -13,8 +13,8 @@
 #   * `build.rs`         — bakes it into the image (`BUILD_HASH` rustc-env)
 #   * `tools/preflight.sh` — compares it against the `WSIGIL:` marker in the ELF,
 #                            which is how a stale stamp gets caught
-#   * `~/.local/bin/fambuild` — computes it on katana and exports it, because
-#                            fambuild rsyncs the tree to familiar EXCLUDING
+#   * `~/.local/bin/fambuild` — computes it on the workstation and exports it, because
+#                            fambuild rsyncs the tree to the build host EXCLUDING
 #                            `/.git`, so git is unavailable at the far end and a
 #                            remote build would otherwise stamp `no-git`
 #
@@ -40,7 +40,7 @@
 #   --no-ext-diff / --no-textconv / -c diff.external=
 #                   the diff TEXT is otherwise sensitive to the invoking user's git
 #                   config, making "same sources -> same name" a per-host property.
-#                   This project builds on both katana and familiar.
+#                   This project builds on both the workstation and the remote build host.
 #   --untracked-files=all
 #                   lists files inside untracked directories, not just the dir.
 #

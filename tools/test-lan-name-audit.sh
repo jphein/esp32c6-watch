@@ -35,7 +35,7 @@ row "a second pattern in the list is red"     $'zzhost\nzzdev' a.md "flash zzdev
 row "a regex pattern with a word boundary"    '\bzzhost\b'    a.md "on zzhost." 1
 row "a word boundary spares a longer word"    '\bzzhost\b'    a.md "on zzhostile ground" 0
 row "a clean tree is green"                   'zzhost'        a.md "nothing here" 0
-row "a comment line in the list is ignored"   $'# zzhost\nzzdev' a.md "on zzhost" 0
+row "a comment line in the list is ignored"   $'# zzhost\nzzdev' a.md "see # zzhost here" 0
 row "a blank list line matches nothing"       $'\nzzdev'      a.md "text" 0
 row "an empty list is green with a note"      ''              a.md "on zzhost" 0 "nothing to look for"
 row "no list file is green with a note"       -NONE-          a.md "on zzhost" 0 "no pattern list"

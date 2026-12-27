@@ -9,3 +9,5 @@ __pycache__/
 scratch/
 tmp/
 /.lan-names.local
+/tools/fleet.local.json
+/tools/hosts.local.env

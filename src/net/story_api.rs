@@ -53,7 +53,7 @@ const _: () =
 /// One line to change if the daemon moves host.
 ///
 /// **The workstation, not the build host** — verified empirically rather than from the spec,
-/// which still says `familiar` / `192.0.2.107` (design §9.1). Measured
+/// which still says the build host / `192.0.2.107` (design §9.1). Measured
 /// 2026-07-29: `workstation.lan:8093/healthz` answers `ok`, `buildhost.lan:8093` does
 /// not, and both `litrpg-daemon` and `litrpg-engine` run on the workstation. The router
 /// holds static MAC reservations with `dns='1'` for both hosts, so the name

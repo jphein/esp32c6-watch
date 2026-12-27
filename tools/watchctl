@@ -11,17 +11,17 @@ Watches are ALWAYS addressed by sigil or efuse-MAC serial, never by ttyACM
 number (ttyACM numbers shuffle on every replug).
 
     watchctl list                                   # fleet presence + ports
-    watchctl logs eldritch-lantern --seconds 20     # capture serial output
-    watchctl logs mythic-throne --reset             # boot burst (panic capture)
-    watchctl reset eldritch-lantern                 # verified reset (+ ladder)
-    watchctl recover eldritch-lantern               # the full wedge ladder
-    watchctl slot mythic-throne                     # booting slot + fingerprint
-    watchctl deploy eldritch-lantern fw.elf         # slot-trap-proof deploy
-    watchctl flash-full mythic-throne fw.elf --erase-otadata   # provisioning
-    watchctl console eldritch-lantern               # debug-console REPL
-    watchctl test eldritch-lantern hotpaths         # ui_test.py suites
-    watchctl ota-status                             # ubox0 journal + announce
-    watchctl endpoint eldritch-lantern              # WiFi debug endpoint probe
+    watchctl logs <sigil> --seconds 20     # capture serial output
+    watchctl logs <sigil> --reset             # boot burst (panic capture)
+    watchctl reset <sigil>                 # verified reset (+ ladder)
+    watchctl recover <sigil>               # the full wedge ladder
+    watchctl slot <sigil>                     # booting slot + fingerprint
+    watchctl deploy <sigil> fw.elf         # slot-trap-proof deploy
+    watchctl flash-full <sigil> fw.elf --erase-otadata   # provisioning
+    watchctl console <sigil>               # debug-console REPL
+    watchctl test <sigil> hotpaths         # ui_test.py suites
+    watchctl ota-status                             # OTA host journal + announce
+    watchctl endpoint <sigil>              # WiFi debug endpoint probe
 
 Global flags: --json (machine output), --transport usb|wifi|auto, -v.
 Exit codes:   0 ok · 2 not-found/usage · 3 recovery-needed · 4 gate-failed.
@@ -52,21 +52,37 @@ from pathlib import Path
 # --------------------------------------------------------------------------- #
 # Fleet facts (hard-won — see docs/debugging.md before "simplifying" any)
 # --------------------------------------------------------------------------- #
-FLEET = {
-    # sigil            : efuse MAC == USB serial (udev ID_SERIAL_SHORT)
-    "eldritch-lantern": "98:A3:16:A7:2F:E4",
-    "mythic-throne":    "98:A3:16:A5:A7:F8",
-    # NM-CYD-C5 (ESP32-C5, smol convergence target — feat/cyd-c5-target). The
-    # sigil is DERIVED from this MAC by sigil-id, same as the watches: verified
-    # against the crate itself, not hand arithmetic (which got it wrong — the
-    # exact drift the pinned table exists to prevent). Derived node id is 121;
-    # smol has ALLOCATED 176 for this board, provisioned via the config-id
-    # override (config id != 42 beats the derived id). NOTE this serial is the
-    # NATIVE USB port only — the board's CH341 UART has NO serial and is
-    # identified by chip-MAC readback in the cyd session's flash guard; all
-    # flashing of this board stays behind that guard, not watchctl deploy.
-    "arcane-beacon":    "3C:DC:75:99:8D:18",
-}
+def _local_file(name: str, env: str) -> Path:
+    return Path(os.environ.get(env) or (Path(__file__).resolve().parent / name))
+
+
+def _load_fleet() -> dict:
+    """sigil -> efuse MAC == USB serial (udev ID_SERIAL_SHORT), from the gitignored tools/fleet.local.json
+    (or $WATCH_FLEET_FILE): {"<sigil>": "<efuse MAC>", ...}. The public tree names no device; an
+    absent file is an empty fleet. See tools/fleet.example.json."""
+    f = _local_file("fleet.local.json", "WATCH_FLEET_FILE")
+    try:
+        data = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items() if not str(k).startswith("_")} if isinstance(data, dict) else {}
+
+
+def _load_host(key: str) -> str:
+    """A host name from the environment, else from tools/hosts.local.env (KEY=value lines)."""
+    if os.environ.get(key):
+        return os.environ[key]
+    try:
+        for line in _local_file("hosts.local.env", "WATCH_HOSTS_FILE").read_text().splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() == key:
+                return v.strip().strip('"')
+    except OSError:
+        pass
+    return ""
+
+
+FLEET = _load_fleet()
 ESPRESSIF_VID = "303a"          # USB-Serial-JTAG debug unit VID (PID 1001)
 
 # A/B app slots (partitions.csv). otadata decides which one BOOTS.
@@ -83,7 +99,7 @@ USBDEVFS_RESET = 21780          # ioctl on /dev/bus/usb/<bus>/<dev> (needs sudo)
 DEBUG_TCP_PORT = 5555
 DEBUG_ENDPOINT_TOPIC = "watch/{sigil}/debug/endpoint"   # RETAINED "<ip>:5555"
 OTA_ANNOUNCE_TOPIC = "watch/ota/announce"
-OTA_HOST = "ubox0"              # OTA HTTP server + broker-reachable ssh leg
+OTA_HOST = _load_host("OTA_SSH_HOST")   # OTA HTTP server + broker-reachable ssh leg (not in the tree: tools/hosts.example.env)
 OTA_UNIT = "watch-ota.service"
 
 # Boot-banner shapes (bootloader + firmware prints).
@@ -551,7 +567,7 @@ def recovery_ladder(row: dict, sel: str) -> tuple[int, dict]:
 
 
 # --------------------------------------------------------------------------- #
-# MQTT / ssh plumbing (via ubox0 — katana→VLAN-11 MQTT stalls mid-handshake,
+# MQTT / ssh plumbing (via the proxy host — the workstation→the roam network MQTT stalls mid-handshake,
 # so all broker traffic rides the same ssh leg ota_push.sh uses)
 # --------------------------------------------------------------------------- #
 def mqtt_read_retained(args, topic: str, timeout: int = 4) -> str | None:
@@ -560,6 +576,9 @@ def mqtt_read_retained(args, topic: str, timeout: int = 4) -> str | None:
     if not broker:
         say(f"watchctl: MQTT_BROKER not set in {cfg} (gitignored — copy "
             ".cargo/config.example.toml and fill it in)")
+        return None
+    if not OTA_HOST:
+        say("watchctl: OTA_SSH_HOST is not set (environment or tools/hosts.local.env; see tools/hosts.example.env)")
         return None
     host, _, port = broker.partition(":")
     user, pw = cfg_get(cfg, "MQTT_USER"), cfg_get(cfg, "MQTT_PASS")
@@ -1006,7 +1025,7 @@ def _tree_hash() -> str:
 def say_image_sigil(binp: Path) -> dict:
     """Print the image's build stamp, and shout if it does not match this tree.
 
-    The staleness check matters more since builds moved to familiar: `fambuild`
+    The staleness check matters more since builds moved to the build host: fambuild
     runs cargo on the remote host, and if the artifact is not fetched back the
     LOCAL target/ path still holds an older binary. Deploying that path then
     flashes the stale image while the build log says success — measured on
@@ -1271,6 +1290,10 @@ def cmd_soak(args) -> int:
 
 def cmd_ota_status(args) -> int:
     out: dict = {"journal": [], "announce": None}
+    if not OTA_HOST:
+        say("watchctl: OTA_SSH_HOST is not set (environment or tools/hosts.local.env; see tools/hosts.example.env)")
+        emit({"error": "no-ota-host"})
+        return EXIT_NOTFOUND
     say(f"— {OTA_UNIT} journal on {OTA_HOST} (last {args.lines}) —")
     try:
         p = run(["ssh", "-o", "ConnectTimeout=6", OTA_HOST,
@@ -1454,7 +1477,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "failure latency or the soak reports false 'stable'; #65)")
 
     p = sub.add_parser("ota-status", parents=[common],
-                       help="ubox0 watch-ota journal + retained OTA announce")
+                       help="OTA host watch-ota journal + retained OTA announce")
     p.add_argument("-n", "--lines", type=int, default=15,
                    help="journal lines (default 15)")
 

@@ -870,7 +870,7 @@ fn a_null_next_chapter_is_none_not_zero() {
 #[test]
 fn retained_state_stays_inside_the_bss_budget() {
     // The firmware has **9,408 B** of stack-gap headroom (measured:
-    // `tools/preflight.sh --builder the remote build wrapper`, gap 81,088 against a 71,680
+    // `tools/preflight.sh --builder fambuild`, gap 81,088 against a 71,680
     // floor). These four models are the app's largest statics, and the streaming
     // client needs ~2 KB more on top (1 KB socket RX + 512 B TX + one 512 B PCM
     // chunk), so the models must stay well under 5 KB for the budget to hold

@@ -30,7 +30,7 @@
 #   tools/preflight.sh --skip-tests          # link combos only
 #   tools/preflight.sh --tests-only          # host crates only (fast)
 #   tools/preflight.sh --only tts            # ONE combo ("default" for no features)
-#   tools/preflight.sh --builder fambuild    # build on familiar, measure locally
+#   tools/preflight.sh --builder fambuild    # build on the build host, measure locally
 #
 # `--only` exists for CI: each combo is a full fat-LTO link (firmware.yml allows
 # 30 min for ONE), so running four sequentially would blow any sane timeout.
@@ -143,7 +143,7 @@ rom_region() {
   if [[ -z "$ROM_REGION_CACHE" ]]; then
     local line=""
     if [[ "$BUILDER" == "fambuild" ]]; then
-      line=$(ssh familiar "grep -h -oE 'ROM : ORIGIN =[^,]+, LENGTH = [^,]+' \
+      line=$(ssh "${BUILD_HOST:?set BUILD_HOST (tools/hosts.example.env)}" "grep -h -oE 'ROM : ORIGIN =[^,]+, LENGTH = [^,]+' \
             \$HOME/fambuild/$(basename "$REPO")/target/$TRIPLE/release/build/esp-hal-*/out/memory.x \
             \$HOME/fambuild/$(basename "$REPO")/target/$TRIPLE/release/build/esp-hal/*/out/memory.x \
             2>/dev/null | head -1" 2>/dev/null)
@@ -273,6 +273,29 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
     fail "LAN address in a tracked file (tools/lan-addr-audit.sh)"
     head -8 <<<"$audit" | sed 's/^/        /'
   fi
+  # No host, device or network-layout name in a tracked file. The list of names is local and gitignored
+  # (.lan-names.local), so CI has none: there the audit only runs its positive control.
+  note "host and device names (tools/lan-name-audit.sh)"
+  if audit=$(tools/lan-name-audit.sh 2>&1); then
+    pass "$(tail -n 1 <<<"$audit")"
+  else
+    fail "a listed name in a tracked file (tools/lan-name-audit.sh)"
+    head -8 <<<"$audit" | sed 's/^/        /'
+  fi
+  note "name audit rows (tools/test-lan-name-audit.sh)"
+  if audit=$(tools/test-lan-name-audit.sh 2>&1); then
+    pass "lan-name-audit: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "lan-name-audit rows"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
+  note "host variable rows (tools/test-hosts-env.sh)"
+  if audit=$(tools/test-hosts-env.sh 2>&1); then
+    pass "hosts-env: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "hosts-env rows"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
   note "LAN env check rows (tools/test-lan-env-check.sh)"
   if audit=$(tools/test-lan-env-check.sh 2>&1); then
     pass "lan-env-check: $(grep -c '^ok' <<<"$audit") rows"
@@ -373,14 +396,14 @@ for feat in "${COMBOS[@]}"; do
   if [[ "$BUILDER" == "fambuild" ]]; then
     out=$(fambuild "${args[@]}" 2>&1)
     rc=$?
-    # fambuild builds on familiar; bring the ELF back so the budgets are
+    # fambuild builds on the build host; bring the ELF back so the budgets are
     # measured from the artifact that was actually linked.
     # `~` not `$HOME`: OpenSSH 9+ scp speaks SFTP, which expands a tilde but
     # NOT shell variables — with $HOME the copy silently fails and every budget
     # measures 0, which reads as "below the floor" rather than "no artifact".
     remote="~/fambuild/$(basename "$REPO")/target/$TRIPLE/release/$BIN"
     elf=$(mktemp)
-    if ! scp -q "familiar:$remote" "$elf"; then
+    if ! scp -q "${BUILD_HOST:?set BUILD_HOST (tools/hosts.example.env)}:$remote" "$elf"; then
       fail "$label: could not fetch the remote ELF ($remote)"
       continue
     fi

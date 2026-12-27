@@ -11,7 +11,7 @@ TRACKERMETER_STAGE=/tmp/tm tools/trackermeter/measure.sh    # pin for build reus
 
 Host build only. Touches no hardware, opens no serial port. Like lunameter it is
 **not** a `fambuild` target: it has to build *and run* locally to emit frames, so the
-"compile on familiar" rule does not apply to it.
+"compile on the build host" rule does not apply to it.
 
 ## Why it exists
 

@@ -7,7 +7,7 @@
 #
 # See README.md. Host build only — touches no hardware, opens no serial port, and
 # is NOT a fambuild target: like lunameter it has to build AND RUN locally to emit
-# frames, so the "compile on familiar" rule does not apply.
+# frames, so the "compile on the build host" rule does not apply.
 set -euo pipefail
 
 # `cargo` missing from a non-login shell's PATH produced ZERO frames and exit 0
@@ -28,7 +28,7 @@ root="$(cd "$here/../.." && pwd)"
 # live 2026-07-29 in a session running several agents in parallel, so the default
 # is unique per run; TRACKERMETER_STAGE still pins it for anyone who wants build
 # reuse and knows they are the only runner.
-# Scratch lives in /var/tmp (disk-backed), NOT /tmp — katana's /tmp is a
+# Scratch lives in /var/tmp (disk-backed), NOT /tmp — the workstation's /tmp is a
 # 16GB tmpfs (RAM+swap) and build trees starved the machine once (JP
 # directive, 2026-08-25). It CANNOT live in the project's own tmp/ either:
 # the staging must stay outside the repo or the repo's .cargo/config.toml

@@ -7,18 +7,18 @@ anywhere, no venv).
 
 ```
 tools/watchctl list                                  # who is on USB, where
-tools/watchctl logs eldritch-lantern --seconds 20    # capture serial output
-tools/watchctl logs mythic-throne --reset            # boot burst / panic capture
-tools/watchctl reset eldritch-lantern                # verified reset (+ ladder)
-tools/watchctl recover eldritch-lantern              # the full wedge ladder
-tools/watchctl slot mythic-throne                    # booting slot + fingerprint
-tools/watchctl deploy eldritch-lantern fw.elf        # slot-trap-proof USB deploy
-tools/watchctl flash-full mythic-throne fw.elf --erase-otadata  # provisioning
-tools/watchctl console eldritch-lantern              # debug-console REPL
-tools/watchctl test eldritch-lantern hotpaths        # ui_test.py suites
-tools/watchctl soak eldritch-lantern -n 20           # boot-stability: crash-rate + TTC
+tools/watchctl logs <sigil> --seconds 20    # capture serial output
+tools/watchctl logs <sigil> --reset            # boot burst / panic capture
+tools/watchctl reset <sigil>                # verified reset (+ ladder)
+tools/watchctl recover <sigil>              # the full wedge ladder
+tools/watchctl slot <sigil>                    # booting slot + fingerprint
+tools/watchctl deploy <sigil> fw.elf        # slot-trap-proof USB deploy
+tools/watchctl flash-full <sigil> fw.elf --erase-otadata  # provisioning
+tools/watchctl console <sigil>              # debug-console REPL
+tools/watchctl test <sigil> hotpaths        # ui_test.py suites
+tools/watchctl soak <sigil> -n 20           # boot-stability: crash-rate + TTC
 tools/watchctl ota-status                            # OTA server journal + announce
-tools/watchctl endpoint eldritch-lantern             # WiFi debug endpoint probe
+tools/watchctl endpoint <sigil>             # WiFi debug endpoint probe
 ```
 
 Global flags: `--json` (machine output on stdout, chatter on stderr),
@@ -32,8 +32,7 @@ Exit codes: **0** ok · **2** not-found/usage · **3** recovery-needed ·
 
 | sigil | efuse MAC == USB serial | notes |
 |---|---|---|
-| `eldritch-lantern` | `98:A3:16:A7:2F:E4` | |
-| `mythic-throne` | `98:A3:16:A5:A7:F8` | |
+| *(your fleet, in the gitignored `tools/fleet.local.json`; see `tools/fleet.example.json`)* | efuse MAC | |
 
 Hard rules (all encoded in watchctl — listed here so nobody "simplifies" them
 away):
@@ -41,8 +40,7 @@ away):
 - **ttyACM numbers SHUFFLE on every replug.** Never address a watch by
   `/dev/ttyACMn` in a script; resolve by USB serial (udev `ID_SERIAL_SHORT`,
   which equals the efuse MAC). `watchctl` takes sigils.
-- **Other Espressif devices share the bench** (C3 fleet nodes, e.g.
-  `E8:06:90:65:9F:E4`). They enumerate identically (303a:1001). `watchctl
+- **Other Espressif devices share the bench** (C3 fleet nodes). They enumerate identically (303a:1001). `watchctl
   list` shows them as *(not fleet)* — do **not** flash watch firmware at them.
 - **Some USB ports cannot enumerate a C6 at all** (EPROTO −71): the `1-7.x`
   hub ports, and some mobo ports. Use direct ports; `watchctl list` warns on
@@ -68,14 +66,14 @@ serial against the fleet table before attaching.
 
 ### Capture what the watch is saying right now
 ```bash
-tools/watchctl logs eldritch-lantern --seconds 30
+tools/watchctl logs <sigil> --seconds 30
 ```
 Zero lines on a release build at idle is normal (light-sleep). Grep-friendly:
 NULs and ANSI escapes are stripped.
 
 ### Capture a panic / the boot burst
 ```bash
-tools/watchctl logs eldritch-lantern --reset --seconds 15 > /tmp/boot.log
+tools/watchctl logs <sigil> --reset --seconds 15 > /tmp/boot.log
 ```
 The reader opens **before** the reset (the burst starts ~100 ms after reset —
 open-after-reset loses it). Capture RAW to a file, grep afterwards; grepping
@@ -84,9 +82,9 @@ in this burst on the boot after a crash loop.
 
 ### Measure render performance
 ```bash
-tools/watchctl test eldritch-lantern hotpaths   # frame-cost report, no gates
-tools/watchctl test eldritch-lantern            # PASS/FAIL assertion suite
-tools/watchctl test eldritch-lantern lights     # end-to-end Lights latency
+tools/watchctl test <sigil> hotpaths   # frame-cost report, no gates
+tools/watchctl test <sigil>            # PASS/FAIL assertion suite
+tools/watchctl test <sigil> lights     # end-to-end Lights latency
 ```
 Needs a `debug-console` build (see below). Run `hotpaths` before/after a perf
 change and diff the numbers. The launcher assertion follows the **paged** launcher
@@ -96,8 +94,8 @@ continuous-scroll threshold.
 
 ### Soak-test boot stability
 ```bash
-tools/watchctl soak eldritch-lantern              # 6 boots x 12s (defaults)
-tools/watchctl soak eldritch-lantern -n 20 -s 15  # 20 boots, 15s watched each
+tools/watchctl soak <sigil>              # 6 boots x 12s (defaults)
+tools/watchctl soak <sigil> -n 20 -s 15  # 20 boots, 15s watched each
 tools/watch_soak.py /dev/ttyACM3 20 12            # the probe directly: port, trials, secs
 ```
 Resets the watch N times and classifies every boot (WiFi panic / brick / download mode /
@@ -108,17 +106,17 @@ call `watch_soak.py` directly only when you need to name a raw port.
 
 ### Drive the UI by hand
 ```bash
-tools/watchctl console eldritch-lantern
+tools/watchctl console <sigil>
 dbgcon> launch 13
 dbgcon> state
 ```
 
 ### Build + deploy a test build (the slot-trap-proof path)
 ```bash
-# Build on familiar (wake it first if ssh fails: realm wol wake familiar)
+# Build on the build host (wake it first if ssh fails: wake the host first)
 fambuild build --release --bin esp32c6-watch --features debug-console
-scp familiar:fambuild/<worktree-name>/target/riscv32imac-unknown-none-elf/release/esp32c6-watch /tmp/fw.elf
-tools/watchctl deploy eldritch-lantern /tmp/fw.elf
+scp buildhost:fambuild/<worktree-name>/target/riscv32imac-unknown-none-elf/release/esp32c6-watch /tmp/fw.elf
+tools/watchctl deploy <sigil> /tmp/fw.elf
 ```
 `deploy` converts the ELF (`espflash save-image`), gates the size
 (≤ 6,225,920 B — the 6 MB slot less 64 KB, since #50 — exit 4 if over), detects
@@ -128,13 +126,13 @@ image actually came up (slot + `[SIGIL]` + `[STACK] gap` fingerprint).
 
 ### Recover a wedged USB port
 ```bash
-tools/watchctl recover eldritch-lantern
+tools/watchctl recover <sigil>
 ```
 Runs the proven #21 ladder — see below. Exit 3 means "power-cycle the watch".
 
 ### Provision a fresh / mangled device
 ```bash
-tools/watchctl flash-full mythic-throne /tmp/fw.elf --erase-otadata
+tools/watchctl flash-full <sigil> /tmp/fw.elf --erase-otadata
 ```
 Full `espflash flash` **with `partitions.csv`** (a full flash without the
 table is exactly the #20 trap) and optionally an otadata erase (boot pointer
@@ -144,11 +142,11 @@ back to `ota_0`).
 ```bash
 tools/watchctl ota-status
 ```
-Tails the `watch-ota.service` journal on ubox0 (image downloads show as
+Tails the `watch-ota.service` journal on the proxy host (image downloads show as
 `GET /watch.bin`) and shows the retained `watch/ota/announce` with the build
 id decoded. Broker creds come from the gitignored `.cargo/config.toml [env]`
 (same source as `tools/ota_push.sh`) — never hardcoded. All broker traffic
-rides ssh through ubox0: publishing/subscribing from katana to the VLAN-11
+rides ssh through the proxy host: publishing/subscribing from the workstation to the roam network
 broker stalls mid-handshake (asymmetric-routing quirk).
 
 ## The slot trap (#20)
@@ -188,10 +186,10 @@ things worse.)
 
 ## Builds
 
-- Build host is **familiar**: `fambuild build --release --bin esp32c6-watch
+- Builds go to the remote build host: `fambuild build --release --bin esp32c6-watch
   [--features debug-console]` from a worktree. ELF lands at
-  `familiar:~/fambuild/<worktree-name>/target/riscv32imac-unknown-none-elf/release/esp32c6-watch`.
-  If ssh fails, wake it: `realm wol wake familiar` (standing authorization —
+  `buildhost:~/fambuild/<worktree-name>/target/riscv32imac-unknown-none-elf/release/esp32c6-watch`.
+  If ssh fails, wake the host first (standing authorization —
   don't stall).
 - Image gate: the saved image must be **≤ 6,225,920 B** — the 6 MB OTA slot less
   64 KB, since #50 grew the slots (it was 4,128,768 B before). watchctl gates this
@@ -219,7 +217,7 @@ the next task. Contract the firmware must implement:
   firmware at build time via `option_env!`).
 - **Endpoint discovery via MQTT, not mDNS**: on server start the watch
   publishes RETAINED `watch/<sigil>/debug/endpoint` = `<ip>:5555`, cleared on
-  clean shutdown. watchctl resolves it through the broker (ssh ubox0 +
+  clean shutdown. watchctl resolves it through the broker (ssh the proxy host +
   mosquitto_sub, creds from the same config).
 
 Client-side behavior (already implemented):

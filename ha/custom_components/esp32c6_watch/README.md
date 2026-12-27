@@ -121,6 +121,7 @@ watch with zero firmware/component change. Options are editable after setup
 The HA SSH addon lacks an scp subsystem, so `cat … | ssh … sudo tee` each file:
 
 ```bash
+HA_HOST=user@your-ha-host      # your Home Assistant SSH target
 DEST=/homeassistant/custom_components/esp32c6_watch
 ssh $HA_HOST "sudo mkdir -p $DEST/translations"
 for f in manifest.json const.py __init__.py api.py announce.py media_player.py config_flow.py strings.json README.md; do
