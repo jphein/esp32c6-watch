@@ -1,0 +1,8 @@
+[package]
+name = "target-desc"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "The 16-byte SMOL target descriptor (#349/#518): wire codec, the GUI-flavor suitability verdict and the incremental image scanner. Pure no_std, no deps, host-unit-tested; the firmware keeps its own static, SELF and the log lines."
+
+[dependencies]
