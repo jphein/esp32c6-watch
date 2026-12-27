@@ -238,6 +238,12 @@ mkroot $SIX; printf '\n[env.SCRY_HOST]\nvalue = "VAL_ok"\nforce = true\nrelative
 [ $RC -eq 0 ] && ok "negative control: every parsed spelling in one [env] still passes" || bad "parsed spellings: green (rc=$RC: $OUT)"
 mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST = { value = "VAL_ok", force = true } # note/;s/^OTA_URL=.*/OTA_URL.value = "VAL_ok"/;s/^MQTT_BROKER=.*/MQTT_BROKER = '"'"'VAL_ok'"'"'/' "$work/r/.cargo/config.toml"; run
 [ $RC -eq 0 ] && ok "negative control: inline table with a comment, dotted value, literal string: green" || bad "ordinary spellings: green (rc=$RC: $OUT)"
+mkroot $SIX; printf 'SCRY_HOST.other = "VAL_Q"\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "line 9" <<<"$OUT" && ! grep -q VAL_Q <<<"$OUT"; } && ok "an unknown dotted key under [env]: refused" || bad "unknown dotted key: refused (rc=$RC: $OUT)"
+mkroot $SIX; printf '[env.OTA_URL]\nvalue = "VAL_ok"\nfoo = "VAL_Q"\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "line 11" <<<"$OUT" && ! grep -q VAL_Q <<<"$OUT"; } && ok "an unknown key in an [env.NAME] table: refused" || bad "unknown sub-table key: refused (rc=$RC: $OUT)"
+mkroot $SIX; printf 'env = { SCRY_HOST = "VAL_Q" }\n' | cat - "$work/r/.cargo/config.toml" >"$work/r/c.new" && mv "$work/r/c.new" "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "line 1" <<<"$OUT" && ! grep -q VAL_Q <<<"$OUT"; } && ok "a top-level env = { ... } table: refused" || bad "top-level env table: refused (rc=$RC: $OUT)"
 # the same unreadable-line refusal for a layer that could be hiding a name
 mkroot $SIX; layer "$work" config.toml $'[env]\n"MQTT_BROKER" = "x"'; run
 { [ $RC -eq 1 ] && grep -q "line 2" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "an unreadable [env] line in a parent layer: refused" || bad "unreadable layer line: refused (rc=$RC: $OUT)"

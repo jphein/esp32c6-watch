@@ -32,5 +32,8 @@ target = "riscv32imac-unknown-none-elf"
 # environment is refused even when this file holds a real one: unset it, set it to the real value, or force the entry.
 # Cargo also merges every parent directory's .cargo/config.toml and ~/.cargo/config.toml; the check refuses when
 # one of those defines any of the six names, so define them only here.
+# Write [env] the plain way (NAME = "v", an inline table on one line, NAME.value / NAME.force, [env.NAME]): a quoted key,
+# [env."NAME"], a multi-line value or an `include` key is refused by the check, which cannot read it. Parent configs are
+# looked for above the repo's physical path (symlinks resolved).
 # and build.rs warns for each one in a plain cargo build. LAN_ADDR_EXAMPLES_OK=1 turns the refusal off for CI and
 # example builds; a real firmware build must NOT set it.

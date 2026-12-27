@@ -24,6 +24,10 @@
 # the six names under [env] (names only, never a path or a value). Not read: `cargo --config` on the command line,
 # CARGO_* settings that move the config search.
 #
+# UNREADABLE CONFIG: this tree's .cargo/config.toml with an `include` key (not followed), or with an [env] line the
+# parser does not read (a quoted key, [env."NAME"], a multi-line or triple-quoted value, a stray line), is REFUSED,
+# naming the key or the line number, never a value. Parent and home layers are walked from the physical path
+# (pwd -P) and refused the same way for an [env] line they hold that cannot be read.
 # Exit 0: all set, or LAN_ADDR_EXAMPLES_OK=1 (CI and example builds, which compile the documentation addresses on
 #   purpose; a real build must NOT set it). Exit 1: names only, never a value: "lan-env: unset: NAME ..." and/or
 #   "lan-env: defined in a parent or home cargo config: NAME ...". Exit 2: no config file, or LAN_VARS unreadable.
@@ -32,6 +36,7 @@ set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 2
 root=${LAN_ENV_ROOT:-$here}
 cfg="$root/.cargo/config.toml"
+proot=$(cd "$root" 2>/dev/null && pwd -P) || proot=$root   # parents are walked from the PHYSICAL path, as Cargo does
 [ -f "$cfg" ] || { echo "lan-env: no $cfg" >&2; exit 2; }
 vars=$(sed -n '/pub const LAN_VARS/,/^\];/p' "$here/crates/build-addr/src/lib.rs" | grep -o '"[A-Z_]*"' | tr -d '"')
 [ -n "$vars" ] || { echo "lan-env: cannot read LAN_VARS from crates/build-addr" >&2; exit 2; }
@@ -89,6 +94,63 @@ parse() {
   }
   END { for (n in names) printf "%s\t%s\t%d\n", n, val[n], frc[n] + 0 }' "$1"
 }
+
+# unreadable <file>: one line per problem, "include" for a top-level include key (Cargo would read another file, which
+# this check does not follow) or "line N" for an [env] line the parser above cannot read (a quoted key, [env."NAME"],
+# a multi-line or triple-quoted value, a stray line). Line numbers only, never a value.
+unreadable() {
+  awk '
+  function strip(v) { gsub(/"[^"]*"/, "\"\"", v); gsub(/\047[^\047]*\047/, "\047\047", v); return v }
+  function okval(v, w,   t) {            # a complete value: "s", \047s\047, { ... } closed on this line, or a bare true/false
+    if (v ~ /^"""/ || v ~ /^\047\047\047/) return 0
+    if (v ~ /^"/)       return (v ~ /^"[^"]*"[ \t]*(#.*)?$/)
+    if (v ~ /^\047/)    return (v ~ /^\047[^\047]*\047[ \t]*(#.*)?$/)
+    if (v ~ /^\{/)      { t = strip(v); return (t ~ /^\{[^{}]*\}[ \t]*(#.*)?$/) }
+    if (w == "bool")    return (v ~ /^(true|false)[ \t]*(#.*)?$/)
+    return 0
+  }
+  BEGIN { mode = "top" }
+  /^[ \t]*(#|$)/ { next }
+  /^[ \t]*\[/ {
+    h = $0; sub(/^[ \t]*\[/, "", h); sub(/\].*$/, "", h); gsub(/[ \t]/, "", h)
+    if (h == "env") mode = "env"
+    else if (h ~ /^env\.[A-Za-z_][A-Za-z0-9_]*$/) mode = "sub"
+    else { mode = "other"; if (h ~ /^["\047]?env["\047]?([.]|$)/) print "line " NR }
+    next
+  }
+  {
+    line = $0
+    if (mode == "other") next
+    if (line !~ /^[ \t]*[A-Za-z_][A-Za-z0-9_.]*[ \t]*=/) { if (mode != "top") print "line " NR; else if (line ~ /^[ \t]*["\047]?(env|include)/) print "line " NR; next }
+    key = line; sub(/^[ \t]*/, "", key); sub(/[ \t]*=.*/, "", key)
+    v = line; sub(/^[^=]*=[ \t]*/, "", v)
+    if (mode == "top") {
+      if (key == "include") { print "include"; next }
+      if (key !~ /^env([.]|$)/) next
+      if (key ~ /^env\.[A-Za-z_][A-Za-z0-9_]*(\.value)?$/) { if (!okval(v, "str")) print "line " NR }
+      else if (key ~ /^env\.[A-Za-z_][A-Za-z0-9_]*\.(force|relative)$/) { if (!okval(v, "bool")) print "line " NR }
+      else print "line " NR
+    } else if (mode == "env") {
+      if (key ~ /^[A-Za-z_][A-Za-z0-9_]*(\.value)?$/) { if (!okval(v, "str")) print "line " NR }
+      else if (key ~ /^[A-Za-z_][A-Za-z0-9_]*\.(force|relative)$/) { if (!okval(v, "bool")) print "line " NR }
+      else print "line " NR
+    } else if (mode == "sub") {
+      if (key == "value") { if (!okval(v, "str")) print "line " NR }
+      else if (key == "force" || key == "relative") { if (!okval(v, "bool")) print "line " NR }
+      else print "line " NR
+    }
+  }' "$1"
+}
+# This tree's own config: an include key, or an [env] line the parser cannot read, means a name could be defined where
+# this check does not look: refuse (line numbers and the key name only).
+refuse=
+while IFS= read -r u; do
+  [ -n "$u" ] || continue
+  case "$u" in
+    include) echo "lan-env: .cargo/config.toml has an include key, which this check does not follow: remove it"; refuse=1 ;;
+    *) echo "lan-env: .cargo/config.toml: cannot read $u under [env] (use NAME = \"value\", an inline table on one line, NAME.value / NAME.force, or [env.NAME])"; refuse=1 ;;
+  esac
+done < <(unreadable "$cfg")
 pairs=$(parse "$cfg")
 # A documentation placeholder is not a setting (RFC 5737 ranges, reserved example host names).
 is_example() {
@@ -113,21 +175,26 @@ for v in $vars; do
 done
 # The other config layers Cargo reads: refused when one defines a LAN name (names only).
 layered=
+layerbad=
 chome=${LAN_ENV_CARGO_HOME:-${CARGO_HOME:-$HOME/.cargo}}
 files=()
-d=$(dirname "$root")
+d=$(dirname "$proot")
 while :; do files+=("$d/.cargo/config.toml" "$d/.cargo/config"); [ "$d" = / ] && break; d=$(dirname "$d"); done
 files+=("$chome/config.toml" "$chome/config")
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue
   [ "$(readlink -f "$f")" = "$(readlink -f "$cfg")" ] && continue
+  while IFS= read -r u; do
+    [ -n "$u" ] && { layerbad="$layerbad line ${u#line }"; refuse=1; }
+  done < <(unreadable "$f")
   for n in $(parse "$f" | cut -f1); do
     for v in $vars; do [ "$n" = "$v" ] && case " $layered " in *" $v "*) ;; *) layered="$layered $v" ;; esac; done
   done
 done
-[ -z "$missing" ] && [ -z "$layered" ] && exit 0
+[ -z "$missing" ] && [ -z "$layered" ] && [ -z "$refuse" ] && exit 0
 [ -n "$missing" ] && echo "lan-env: unset:$missing"
 [ -n "$layered" ] && echo "lan-env: defined in a parent or home cargo config:$layered"
+[ -n "$layerbad" ] && echo "lan-env: a parent or home cargo config has an [env] line this check cannot read:$layerbad"
 echo "lan-env: an unset name falls back to a documentation address that routes nowhere (an empty or example value counts as unset). Set them in .cargo/config.toml [env]" \
      "(see .cargo/config.example.toml); LAN_ADDR_EXAMPLES_OK=1 only for CI and example builds. Cargo merges every parent and home config: define the names only in this tree's .cargo/config.toml." >&2
 exit 1
