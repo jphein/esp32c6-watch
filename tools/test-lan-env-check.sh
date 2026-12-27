@@ -44,8 +44,55 @@ mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST = { value = "", force = true }/' 
 { [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "an inline table with an empty value is not set: red" || bad "empty inline table: red (rc=$RC)"
 mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST = { value = "VAL_x", force = true }/' "$work/r/.cargo/config.toml"; run
 [ $RC -eq 0 ] && ok "an inline table with a value is set: green" || bad "inline table with a value: green (rc=$RC)"
+# documentation values are placeholders, not settings (RFC 5737 ranges, and the reserved example host names)
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="192.0.2.10:7787"/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT" && ! grep -q 192.0.2 <<<"$OUT"; } && ok "a 192.0.2.x value counts as unset: red, value not echoed" || bad "192.0.2.x value: red (rc=$RC)"
+mkroot $SIX; sed -i 's|^OTA_URL=.*|OTA_URL="http://198.51.100.1:8000/watch.bin"|' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q OTA_URL <<<"$OUT"; } && ok "a 198.51.100.x URL counts as unset: red" || bad "198.51.100.x URL: red (rc=$RC)"
+mkroot $SIX; sed -i 's/^STT_BRIDGE_IP=.*/STT_BRIDGE_IP="203.0.113.7"/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q STT_BRIDGE_IP <<<"$OUT"; } && ok "a 203.0.113.x value counts as unset: red" || bad "203.0.113.x value: red (rc=$RC)"
+mkroot $SIX; sed -i 's/^STORY_DAEMON_HOST=.*/STORY_DAEMON_HOST="story-daemon.example"/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q STORY_DAEMON_HOST <<<"$OUT"; } && ok "the reserved .example host counts as unset: red" || bad ".example host: red (rc=$RC)"
+mkroot $SIX; run MQTT_BROKER=192.0.2.1:1883
+[ $RC -eq 0 ] && ok "a process example value does not override a real config value: green" || bad "process value over config (rc=$RC)"
+mkroot OTA_URL SCRY_HOST MQTT_BROKER STT_BRIDGE_IP STORY_DAEMON_IP; run STORY_DAEMON_HOST=story.example
+{ [ $RC -eq 1 ] && grep -q STORY_DAEMON_HOST <<<"$OUT"; } && ok "an example value in the process env counts as unset: red" || bad "example value in env: red (rc=$RC)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="198.18.0.9:7787"/' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a value near the documentation ranges (198.18/15) is a real value: green" || bad "198.18 value: green (rc=$RC)"
+mkroot $SIX; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="192.0.20.9:7787"/' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "192.0.20.x is not the 192.0.2 range: green" || bad "192.0.20.x: green (rc=$RC)"
+# Cargo's other spellings of an [env] entry
+mkroot $SIX; sed -i '/^SCRY_HOST=/d' "$work/r/.cargo/config.toml"; sed -i '1i env.SCRY_HOST = "VAL_dotted"' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a dotted env.NAME key at the top is set: green" || bad "dotted env.NAME key: green (rc=$RC)"
+mkroot $SIX; sed -i '/^SCRY_HOST=/d' "$work/r/.cargo/config.toml"; printf '[env.SCRY_HOST]\nvalue = "VAL_sub"\nforce = true\n' >>"$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "an [env.NAME] sub-table with a value is set: green" || bad "[env.NAME] sub-table: green (rc=$RC)"
+mkroot $SIX; sed -i '/^SCRY_HOST=/d' "$work/r/.cargo/config.toml"; printf '[env.SCRY_HOST]\nvalue = ""\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "an [env.NAME] sub-table with an empty value is not set: red" || bad "empty [env.NAME] sub-table: red (rc=$RC)"
+mkroot $SIX; sed -i '/^SCRY_HOST=/d' "$work/r/.cargo/config.toml"; printf '[env.SCRY_HOST]\nvalue = "192.0.2.4:1"\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "an [env.NAME] sub-table with an example value is not set: red" || bad "example [env.NAME] sub-table: red (rc=$RC)"
+mkroot $SIX; sed -i '/^SCRY_HOST=/d' "$work/r/.cargo/config.toml"; printf '[build]\nenv.SCRY_HOST = "VAL_x"\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "env.NAME under another table is not an [env] entry: red" || bad "env.NAME under [build]: red (rc=$RC)"
 rm -rf "$work/r"; run
 [ $RC -eq 2 ] && ok "no config file: exit 2" || bad "no config file: exit 2 (rc=$RC)"
+# build.rs: compile its lan_env_warnings function with plain rustc and run it (the firmware build is not needed)
+RUSTC=$(command -v rustc || echo "$HOME/.cargo/bin/rustc")
+{ printf 'mod build_addr {\n'; grep -vE '^(//!|#!\[)' crates/build-addr/src/lib.rs; printf '}\n'
+  sed -n '/^\/\/\/ One `cargo:warning=`/,$p' build.rs; printf 'fn main() { lan_env_warnings(); }\n'; } >"$work/bs.rs"
+bsrun() { OUT=$(env -i PATH="$PATH" "$@" "$work/bs" 2>&1); }
+if "$RUSTC" --edition 2024 -A warnings -o "$work/bs" "$work/bs.rs" >"$work/bs.out" 2>&1; then
+  bsrun
+  for v in $SIX; do
+    if grep -qx "cargo:rerun-if-env-changed=$v" <<<"$OUT"; then ok "build.rs prints rerun-if-env-changed for $v"; else bad "build.rs prints rerun-if-env-changed for $v"; fi
+  done
+  [ "$(grep -c '^cargo:rerun-if-env-changed=' <<<"$OUT")" -eq 6 ] && ok "build.rs prints exactly six rerun lines" || bad "build.rs prints exactly six rerun lines"
+  [ "$(grep -c '^cargo:warning=' <<<"$OUT")" -eq 6 ] && ok "build.rs warns for all six when none is set" || bad "build.rs warns for all six when none is set"
+  bsrun SCRY_HOST=VAL_SECRET OTA_URL=VAL_SECRET MQTT_BROKER=VAL_SECRET STT_BRIDGE_IP=VAL_SECRET STORY_DAEMON_HOST=VAL_SECRET STORY_DAEMON_IP=VAL_SECRET
+  { [ "$(grep -c '^cargo:warning=' <<<"$OUT")" -eq 0 ] && ! grep -q VAL_SECRET <<<"$OUT"; } && ok "build.rs: all set, no warning, no value echoed" || bad "build.rs: all set, no warning"
+  bsrun SCRY_HOST=192.0.2.10:7787
+  grep -q '^cargo:warning=SCRY_HOST ' <<<"$OUT" && ok "build.rs warns when a variable holds a documentation address" || bad "build.rs warns on a documentation address"
+else
+  bad "build.rs function does not compile: $(head -3 "$work/bs.out" | tr '\n' ' ')"
+fi
 # wiring: the check is only worth anything if the gate calls it, CI opts out by name, and the build warns.
 grep -q 'tools/lan-env-check.sh' tools/preflight.sh && ok "preflight.sh calls the check" || bad "preflight.sh calls the check"
 grep -qE '^  LAN_ADDR_EXAMPLES_OK: "1"' .github/workflows/preflight.yml && ok "CI sets the switch for every job (workflow-level env)" || bad "CI sets the switch for every job"

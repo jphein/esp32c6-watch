@@ -37,9 +37,9 @@ fn main() {
 }
 EOF
 cfg() { printf '[env]\nPROBE_A = "%s"\nPROBE_B = "%s"\n' "$1" "$2" >"$work/p/.cargo/config.toml"; }
-build_run() {   # prints the probe's line
+build_run() {   # prints the probe's line; cargo's own messages go to $work/cargo.log (so a rebuild can be seen)
   ( cd "$work/p" && env -u PROBE_A -u PROBE_B CARGO_TARGET_DIR="$work/t" ionice -c3 nice -n 15 \
-      "$CARGO" run -q --offline 2>/dev/null )
+      "$CARGO" run --offline 2>"$work/cargo.log" )
 }
 cfg one two;  out=$(build_run)
 [ "$out" = "A=one B=two" ] && ok "first build reads both values from [env]" || bad "first build reads both values (got '$out')"
@@ -47,6 +47,10 @@ cfg one three; out=$(build_run)
 [ "$out" = "A=one B=three" ] && ok "a changed value that only option_env! reads is rebuilt" || bad "option_env!-only change is rebuilt (got '$out')"
 cfg four three; out=$(build_run)
 [ "$out" = "A=four B=three" ] && ok "a changed value named by rerun-if-env-changed is rebuilt" || bad "rerun-if-env-changed change is rebuilt (got '$out')"
-cfg four three; : >"$work/p/.cargo/config.toml.touch"; out=$(build_run)
-[ "$out" = "A=four B=three" ] && ok "an unchanged config keeps the same output" || bad "unchanged config (got '$out')"
+out=$(build_run)
+{ [ "$out" = "A=four B=three" ] && ! grep -q Compiling "$work/cargo.log"; } && ok "the same config, nothing touched: no rebuild" || bad "no rebuild when nothing changed (got '$out')"
+sleep 1; touch "$work/p/.cargo/config.toml"; out=$(build_run)
+{ [ "$out" = "A=four B=three" ] && ! grep -q Compiling "$work/cargo.log"; } && ok "config.toml touched, no value changed: same output, no rebuild" || bad "touched config, no value change (got '$out'; $(grep -c Compiling "$work/cargo.log") Compiling lines)"
+cfg four three; sleep 1; out=$(build_run)
+{ [ "$out" = "A=four B=three" ] && ! grep -q Compiling "$work/cargo.log"; } && ok "config.toml rewritten with the same values: same output, no rebuild" || bad "rewritten config, same values (got '$out')"
 exit $fail

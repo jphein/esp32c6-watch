@@ -29,7 +29,7 @@ fn every_unset_variable_gets_one_warning_line_naming_it() {
 
 #[test]
 fn set_variables_get_no_warning() {
-    let (n, out) = run(|_| Some("192.0.2.9"));
+    let (n, out) = run(|_| Some("100.64.0.9"));
     assert_eq!((n, out.as_str()), (0, ""));
 }
 
@@ -57,4 +57,49 @@ fn nonempty_passes_a_value_through() {
 #[should_panic(expected = "empty value")]
 fn nonempty_panics_on_an_empty_value() {
     let _ = build_addr::nonempty(std::hint::black_box(""));
+}
+
+#[test]
+fn documentation_values_count_as_unset() {
+    for v in [
+        "192.0.2.10:7787",
+        "http://192.0.2.1:8000/watch.bin",
+        "198.51.100.7",
+        "203.0.113.200:1883",
+        "story-daemon.example",
+        "http://story.example:8093/x",
+        "x.invalid",
+        "x.test",
+    ] {
+        let (n, out) = run(|_| Some(v));
+        assert_eq!(n, 6, "{v} should count as unset: {out}");
+        assert!(!out.contains(v), "the value was echoed for {v}");
+    }
+}
+
+#[test]
+fn near_misses_are_real_values() {
+    for v in [
+        "192.0.20.9",
+        "192.0.22.1",
+        "1192.0.2.1",
+        "192.0.2",
+        "198.51.1000.1",
+        "198.18.0.9:7787",
+        "203.0.1130.1",
+        "example.com",
+        "myexample",
+        "host.examples.lan",
+        "100.64.0.9",
+    ] {
+        let (n, out) = run(|_| Some(v));
+        assert_eq!(n, 0, "{v} is a real value: {out}");
+    }
+}
+
+#[test]
+fn is_example_agrees_with_the_warning() {
+    assert!(build_addr::is_example("192.0.2.1"));
+    assert!(build_addr::is_example("http://203.0.113.5:80/"));
+    assert!(!build_addr::is_example("10.1.2.3"));
 }

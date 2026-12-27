@@ -61,6 +61,11 @@ pub const LAN_VARS: &[&str] = &[
     "STORY_DAEMON_IP",
 ];
 
+/// True for a value that is a documentation placeholder, not a setting (stub: the next commit fills it in).
+pub fn is_example(_v: &str) -> bool {
+    false
+}
+
 /// Write one `cargo:warning=` line per unset (or empty) variable of [`LAN_VARS`] and return how many. `get`
 /// answers "what is this variable's value"; a value is never written, only the variable's name.
 pub fn unset_warnings<'a>(
