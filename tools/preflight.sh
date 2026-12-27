@@ -227,6 +227,16 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
     tail -12 <<<"$soak" | sed 's/^/        /'
   fi
 
+  # #65: the Embassy task count stays within TASK_BUDGET (text scan, no build). Adding a task means
+  # raising the budget in the same diff, with the heap numbers.
+  note "task budget (#65)"
+  if audit=$(python3 tools/task-budget-audit.py 2>&1); then
+    pass "${audit##*$'\n'}"
+  else
+    fail "Embassy task count: ${audit##*$'\n'} (tools/task-budget-audit.py)"
+    grep -E '^TASK ' <<<"$audit" | head -12 | sed 's/^/        /'
+  fi
+
   # #92: every non-pin board constant has a real reader (pins are documentation
   # of record by design; see src/board/mod.rs). Text scan, no build: cheap.
   note "board constants (#92)"
