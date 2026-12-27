@@ -217,6 +217,16 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
     grep -E '^UNTOKENED' <<<"$audit" | head -8 | sed 's/^/        /'
   fi
 
+  # #65 item 5: the soak harness keeps a window longer than the slowest known failure, and a
+  # clean run in a shorter one is INCONCLUSIVE (host test, no device).
+  note "watch_soak (#65)"
+  if soak=$(python3 -I tools/test_watch_soak.py 2>&1); then
+    pass "watch_soak: $(grep -E '^Ran ' <<<"$soak")"
+  else
+    fail "tools/test_watch_soak.py"
+    tail -12 <<<"$soak" | sed 's/^/        /'
+  fi
+
   # #92: every non-pin board constant has a real reader (pins are documentation
   # of record by design; see src/board/mod.rs). Text scan, no build: cheap.
   note "board constants (#92)"
