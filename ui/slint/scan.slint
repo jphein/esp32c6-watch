@@ -44,7 +44,7 @@ export component RadioScanOverlay {
             background: Theme.warn-panel;
             VerticalLayout {
                 padding: 20px;
-                spacing: 12px;
+                spacing: Theme.sp3;
                 alignment: center;
                 Text {
                     horizontal-alignment: center;
@@ -178,7 +178,7 @@ export component RadioScanOverlay {
         // Empty state (no PANs yet).
         if root.scan-pans.length == 0: VerticalLayout {
             x: 0; y: 250px; width: 100%; height: 60px;
-            alignment: center; spacing: 8px;
+            alignment: center; spacing: Theme.sp2;
             Text { horizontal-alignment: center; text: "NO PANS HEARD"; color: Theme.faint; font-size: 18px; letter-spacing: 2px; }
             Text { horizontal-alignment: center; text: "sweeping 11-26..."; color: Theme.dim; font-size: Theme.t-label; }
         }
