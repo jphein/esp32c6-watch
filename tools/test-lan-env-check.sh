@@ -252,6 +252,34 @@ rm -rf "$work/.cargo"
 mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config $'[env]\nSTORY_DAEMON_IP = "x"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
 { [ $RC -eq 1 ] && grep -q STORY_DAEMON_IP <<<"$OUT"; } && ok "the legacy config file in CARGO_HOME defining a LAN name: refused" || bad "legacy home layer: refused (rc=$RC)"
 rm -rf "$work/home"
+# ---- #153: [[include]] tables, the include message for a layer, CRLF, an unreadable layer file
+mkroot $SIX; printf '[[include]]\npath = "extra.toml"\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT" && ! grep -q extra.toml <<<"$OUT"; } && ok "[[include]] in the repo config: refused, named, target not echoed" || bad "[[include]] repo: refused (rc=$RC: $OUT)"
+mkroot $SIX; printf '[include]\npath = "extra.toml"\n' >>"$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q "has an include key" <<<"$OUT"; } && ok "[include] (one bracket) in the repo config: refused" || bad "[include] repo: refused (rc=$RC: $OUT)"
+mkroot $SIX; mkdir -p "$work/home"; layer "$work/home" config.toml $'[[include]]\npath = "extra.toml"'; run LAN_ENV_CARGO_HOME="$work/home/.cargo"
+{ [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT" && ! grep -q "line include" <<<"$OUT"; } && ok "[[include]] in the home layer: refused, and the message names the include" || bad "[[include]] home layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/home"
+mkroot $SIX; layer "$work" config.toml $'include = "extra.toml"\n[env]\nESP_LOG = "x"'; run
+{ [ $RC -eq 1 ] && grep -q "has an include" <<<"$OUT" && ! grep -q "line include" <<<"$OUT"; } && ok "an include key in a parent layer: the message names the include, not 'line include'" || bad "include key parent layer message (rc=$RC: $OUT)"
+rm -rf "$work/.cargo"
+mkroot $SIX; layer "$work" config.toml $'[build]\nx = "include"'; run
+[ $RC -eq 0 ] && ok "the word include as a value in a layer is not an include: green" || bad "include as a value: green (rc=$RC: $OUT)"
+rm -rf "$work/.cargo"
+# CRLF line endings are read like LF ones
+mkroot $SIX; sed -i 's/$/\r/' "$work/r/.cargo/config.toml"; run
+[ $RC -eq 0 ] && ok "a CRLF repo config with all six set: green" || bad "CRLF repo config: green (rc=$RC: $OUT)"
+mkroot $SIX; sed -i 's/$/\r/' "$work/r/.cargo/config.toml"; sed -i 's/^SCRY_HOST=.*/SCRY_HOST="192.0.2.5"\r/' "$work/r/.cargo/config.toml"; run
+{ [ $RC -eq 1 ] && grep -q SCRY_HOST <<<"$OUT"; } && ok "a CRLF config with an example value: still red" || bad "CRLF example value: red (rc=$RC: $OUT)"
+mkroot $SIX; layer "$work" config.toml $'[env]\r\nOTA_URL = "x"\r'; run
+{ [ $RC -eq 1 ] && grep -q OTA_URL <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "a CRLF parent layer defining a LAN name: refused" || bad "CRLF layer: refused (rc=$RC: $OUT)"
+rm -rf "$work/.cargo"
+# a layer file that exists but cannot be read: refused
+if [ "$(id -u)" = 0 ]; then ok "unreadable layer file: skipped as root (root reads mode 000)"; else
+  mkroot $SIX; layer "$work" config.toml $'[env]\nESP_LOG = "x"'; chmod 000 "$work/.cargo/config.toml"; run
+  { [ $RC -eq 1 ] && grep -qi "cannot be read" <<<"$OUT" && grep -qi "parent or home" <<<"$OUT"; } && ok "a parent layer file that cannot be read: refused" || bad "unreadable layer: refused (rc=$RC: $OUT)"
+  chmod 600 "$work/.cargo/config.toml"; rm -rf "$work/.cargo"
+fi
 rm -rf "$work/.cargo"
 mkroot $SIX; run LAN_ADDR_EXAMPLES_OK=1
 [ $RC -eq 0 ] && ok "the examples switch still short-circuits" || bad "switch (rc=$RC)"
