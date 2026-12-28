@@ -12,6 +12,36 @@ pub const DEFAULT_RULE: &str = "PST8PDT,M3.2.0,M11.1.0";
 
 pub type Rule = heapless::String<RULE_MAX>;
 
+const RECORD_MAGIC: [u8; 6] = *b"SWTZ01";
+const RECORD_RULE_AT: usize = RECORD_MAGIC.len() + 1;
+const RECORD_SUM_AT: usize = RECORD_RULE_AT + RULE_MAX;
+pub const RECORD_LEN: usize = RECORD_SUM_AT + 2;
+
+pub fn encode_record(rule: &Rule) -> [u8; RECORD_LEN] {
+    let mut buf = [0u8; RECORD_LEN];
+    buf[..RECORD_MAGIC.len()].copy_from_slice(&RECORD_MAGIC);
+    buf[RECORD_MAGIC.len()] = rule.len() as u8;
+    buf[RECORD_RULE_AT..RECORD_RULE_AT + rule.len()].copy_from_slice(rule.as_bytes());
+    let sum = record_sum(&buf[..RECORD_SUM_AT]);
+    buf[RECORD_SUM_AT..].copy_from_slice(&sum.to_le_bytes());
+    buf
+}
+
+pub fn decode_record(buf: &[u8; RECORD_LEN]) -> Option<Rule> {
+    let (body, sum) = buf.split_at(RECORD_SUM_AT);
+    if !body.starts_with(&RECORD_MAGIC) || sum != record_sum(body).to_le_bytes() {
+        return None;
+    }
+    let len = usize::from(body[RECORD_MAGIC.len()]);
+    let rule = core::str::from_utf8(body[RECORD_RULE_AT..].get(..len)?).ok()?;
+    Tz::parse(rule)?;
+    Rule::try_from(rule).ok()
+}
+
+fn record_sum(body: &[u8]) -> u16 {
+    body.iter().fold(0, |sum: u16, &b| sum.wrapping_add(u16::from(b)))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Civil {
     pub year: i32,
@@ -43,6 +73,11 @@ pub fn civil_from_unix(unix: i64) -> Civil {
         second: (secs % 60) as u8,
         weekday: (days + 4).rem_euclid(7) as u8,
     }
+}
+
+pub fn rebase_second_of_day(mark: u32, before: u32, after: u32) -> u32 {
+    let elapsed = (before + 86_400 - mark) % 86_400;
+    (after + 86_400 - elapsed) % 86_400
 }
 
 fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
@@ -124,7 +159,7 @@ impl Tz {
 
     pub fn offset_at(&self, unix: i64) -> i32 {
         let Some(dst) = self.dst else { return self.std };
-        let year = civil_from_unix(unix + i64::from(self.std)).year;
+        let year = civil_from_unix(unix.saturating_add(i64::from(self.std))).year;
         let start = dst.start.utc(year, self.std);
         let end = dst.end.utc(year, dst.offset);
         let in_dst = if start < end {
@@ -136,7 +171,7 @@ impl Tz {
     }
 
     pub fn local(&self, unix: i64) -> Civil {
-        civil_from_unix(unix + i64::from(self.offset_at(unix)))
+        civil_from_unix(unix.saturating_add(i64::from(self.offset_at(unix))))
     }
 }
 

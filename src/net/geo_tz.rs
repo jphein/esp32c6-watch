@@ -4,6 +4,11 @@ use esp_println::println;
 use local_time::Located;
 use weather_model::Place;
 
+pub const ENABLED: bool = match option_env!("GEO_LOOKUP") {
+    Some(v) => matches!(v.as_bytes(), b"1"),
+    None => false,
+};
+
 const HOST: &str = "ip-api.com";
 const REQUEST: &[u8] =
     b"GET /json/?fields=status,countryCode,lat,lon,timezone,offset HTTP/1.0\r\nHost: ip-api.com\r\nConnection: close\r\n\r\n";

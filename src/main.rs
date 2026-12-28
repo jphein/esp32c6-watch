@@ -359,6 +359,10 @@ fn read_local(
     Some(rtc_datetime(tz.local(unix)))
 }
 
+fn second_of_day(dt: &DateTime) -> u32 {
+    u32::from(dt.hours) * 3600 + u32::from(dt.minutes) * 60 + u32::from(dt.seconds)
+}
+
 fn rtc_datetime(c: local_time::Civil) -> DateTime {
     DateTime {
         seconds: c.second,
@@ -3770,6 +3774,17 @@ async fn main(_spawner: Spawner) -> ! {
             .and_then(|rule| local_time::Tz::parse(&rule).map(|parsed| (rule, parsed)))
         {
             tz = parsed;
+            if let Some(dt) = read_local(&mut rtc, &tz) {
+                if let Some(before) = last_dt.as_ref() {
+                    aod_entry_sod = local_time::rebase_second_of_day(
+                        aod_entry_sod,
+                        second_of_day(before),
+                        second_of_day(&dt),
+                    );
+                }
+                last_dt = Some(dt);
+                aod_last_minute = 99;
+            }
             watch_cfg.tz_rule = rule;
             cfg_dirty_at = Some(now);
             println!("[TZ] applied {} - config save queued", watch_cfg.tz_rule);

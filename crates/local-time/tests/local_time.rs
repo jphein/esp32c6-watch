@@ -1,4 +1,7 @@
-use local_time::{civil_from_unix, locate, rule_for_zone, unix_from_civil, Civil, Tz, DEFAULT_RULE};
+use local_time::{
+    civil_from_unix, decode_record, encode_record, locate, rebase_second_of_day, rule_for_zone, unix_from_civil,
+    Civil, Rule, Tz, DEFAULT_RULE, RECORD_LEN,
+};
 
 type IpApiCase = (&'static [u8], Option<(&'static str, i32, i32)>);
 
@@ -66,6 +69,21 @@ fn local_time_applies_the_zone_offset_across_a_date_boundary() {
 }
 
 #[test]
+fn a_zone_change_keeps_the_time_elapsed_since_a_mark() {
+    let hms = |h: u32, m: u32, s: u32| h * 3600 + m * 60 + s;
+    let cases = [
+        ("forward", hms(10, 0, 0), hms(10, 0, 20), hms(18, 0, 20), hms(18, 0, 0)),
+        ("backward", hms(18, 0, 0), hms(18, 0, 20), hms(10, 0, 20), hms(10, 0, 0)),
+        ("forward onto midnight", hms(15, 59, 50), hms(16, 0, 10), hms(0, 0, 10), hms(23, 59, 50)),
+        ("mark before midnight", hms(23, 59, 50), hms(0, 0, 10), hms(8, 0, 10), hms(7, 59, 50)),
+        ("no change", hms(12, 0, 0), hms(12, 1, 0), hms(12, 1, 0), hms(12, 0, 0)),
+    ];
+    for (name, mark, before, after, want) in cases {
+        assert_eq!(rebase_second_of_day(mark, before, after), want, "{name}");
+    }
+}
+
+#[test]
 fn malformed_rules_are_rejected() {
     let cases = [
         "",
@@ -85,6 +103,44 @@ fn malformed_rules_are_rejected() {
     ];
     for rule in cases {
         assert_eq!(Tz::parse(rule), None, "{rule:?}");
+    }
+}
+
+#[test]
+fn stored_rules_survive_a_round_trip() {
+    for (_, rule, _) in oracle_rows() {
+        let rule = Rule::try_from(rule).unwrap();
+        assert_eq!(decode_record(&encode_record(&rule)), Some(rule));
+    }
+}
+
+#[test]
+fn unusable_records_are_rejected() {
+    let valid = encode_record(&Rule::try_from(DEFAULT_RULE).unwrap());
+    let corrupted = |at: usize| {
+        let mut buf = valid;
+        buf[at] ^= 1;
+        buf
+    };
+    let cases = [
+        ("erased flash", [0xFF; RECORD_LEN]),
+        ("zeroed flash", [0; RECORD_LEN]),
+        ("wrong magic", corrupted(0)),
+        ("flipped rule byte", corrupted(10)),
+        ("flipped checksum", corrupted(RECORD_LEN - 1)),
+        ("empty rule", encode_record(&Rule::new())),
+        ("unparseable rule", encode_record(&Rule::try_from("PST").unwrap())),
+    ];
+    for (name, buf) in cases {
+        assert_eq!(decode_record(&buf), None, "{name}");
+    }
+}
+
+#[test]
+fn extreme_timestamps_do_not_overflow() {
+    for rule in [DEFAULT_RULE, "<+14>-14"] {
+        let _ = tz(rule).local(i64::MAX);
+        let _ = tz(rule).local(i64::MIN);
     }
 }
 

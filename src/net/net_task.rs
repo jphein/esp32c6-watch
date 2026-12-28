@@ -1653,7 +1653,16 @@ async fn run_burst(stack: Stack<'static>, st: &mut St) {
             st.burst_since = None;
             post_ntp(unix);
             println!("[NTP] unix={unix} - posted to main (RTC + mesh authority)");
-            let coords = crate::net::geo_tz::fetch(stack, unix).await.and_then(|found| {
+            // MQTT burst to Home Assistant while the window is open.
+            // Fire-and-forget, internally bounded (~5 s worst case).
+            let batt = crate::peripherals::ble::BATTERY_PERCENT.load(Ordering::Relaxed);
+            crate::net::mqtt_ha::publish_burst(stack, batt).await;
+            let located = if crate::net::geo_tz::ENABLED {
+                crate::net::geo_tz::fetch(stack, unix).await
+            } else {
+                None
+            };
+            let coords = located.and_then(|found| {
                 if let Some(tz) = found.tz {
                     post_tz(tz.rule);
                 }
@@ -1662,18 +1671,10 @@ async fn run_burst(stack: Stack<'static>, st: &mut St) {
                 }
                 found.place.coords
             });
-            // MQTT burst to Home Assistant while the window is open.
-            // Fire-and-forget, internally bounded (~5 s worst case).
-            let batt = crate::peripherals::ble::BATTERY_PERCENT.load(Ordering::Relaxed);
-            crate::net::mqtt_ha::publish_burst(stack, batt).await;
             // Weather in the same window (bounded at 8 s; logs and moves on).
-            match coords {
-                Some(at) => {
-                    if let Some(wx) = crate::net::weather::fetch(stack, at).await {
-                        post_weather(wx);
-                    }
-                }
-                None => println!("[WX] skipped: location unknown"),
+            let at = coords.unwrap_or(crate::net::weather::DEFAULT_COORDS);
+            if let Some(wx) = crate::net::weather::fetch(stack, at).await {
+                post_weather(wx);
             }
             st.holds &= !(Hold::Burst.bit() | Hold::User.bit());
             println!("[NET] burst complete - wifi intent released");

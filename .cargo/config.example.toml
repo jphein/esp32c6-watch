@@ -25,6 +25,8 @@ target = "riscv32imac-unknown-none-elf"
 #   STORY_DAEMON_IP="192.0.2.12"                 # its literal fallback, dotted quad
 # Optional, not an address: FLEET_NODES="12=arcane-aegis,15=blazing-beacon" maps a peer's mesh node id to its sigil so
 # the watch-to-watch ping greets it by name (unset: no peer is known by id). See crates/sigil-id.
+# Optional, not an address: GEO_LOOKUP="1" sends the watch's public IP to ip-api.com to set the time zone, weather
+# location and temperature unit (README, "Location lookup"). Unset, or any other value: no lookup.
 # Unset, each falls back to an RFC 5737 documentation address that routes nowhere
 # (a build without them fails closed). Real addresses stay in .cargo/config.toml.
 # tools/preflight.sh refuses to run while any of the six is unset, empty or still an example value (an address in

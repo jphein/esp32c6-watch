@@ -21,6 +21,8 @@ use embassy_time::{with_timeout, Duration};
 use esp_println::println;
 use weather_model::{Coords, Reading, TempUnit};
 
+pub const DEFAULT_COORDS: Coords = Coords { lat: 4760, lon: -12230 };
+
 const HOST: &str = "api.open-meteo.com";
 
 /// Fallback if DNS is unavailable (api.open-meteo.com as of 2026-07).

@@ -9,6 +9,16 @@ follows [Keep a Changelog](https://keepachangelog.com/); this project uses
 *Tooling and docs, plus one firmware change (#108, the roamer guard below); fold into the next
 release heading.*
 
+- **Time zone, weather location and °C/°F can follow an ip-api.com lookup (#118), off by default.**
+  Build with `GEO_LOOKUP="1"` to turn it on; the README's "Location lookup" section says what leaves
+  the device. Without it the watch makes no lookup, keeps US Pacific time (or the last zone it stored)
+  and asks for weather at the fixed coordinates as before; weather also uses those coordinates when a
+  lookup fails. The lookup runs after the MQTT publish and adds at most 8 s of WiFi-on time per burst.
+- **The RTC now holds UTC** and local time is computed from the zone rule (#118). After updating from,
+  or rolling back to, an older build, the clock is off by the zone offset until the next NTP sync.
+- **The zone rule has its own checksummed record** in the `config` partition (#118). The settings
+  record stays v7, so a rollback to a v7 build keeps its saved settings and ignores the zone record.
+
 - **The roamer leaves an AP that gives no lease or reaches nothing (#108, follow-up to #89).**
   Associated with no DHCP lease for 20 s is now a failed attempt (backoff, and that BSSID is
   quarantined for 10 min), not an indefinite wait. After every fresh lease the watch makes one TCP

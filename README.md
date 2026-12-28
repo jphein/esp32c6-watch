@@ -118,6 +118,30 @@ espflash flash --monitor --chip esp32c6 \
 
 The `.cargo/config.example.toml` sets `espflash flash --monitor --chip esp32c6` as the cargo runner, so **`cargo run --release`** builds and flashes in one step.
 
+### Location lookup (opt-in)
+
+By default the watch does not look up where it is: it shows US Pacific time and fetches weather for fixed
+coordinates. To have the time zone, weather location and °C/°F follow the watch's location, set this under
+`[env]` in `.cargo/config.toml` and rebuild:
+
+```toml
+GEO_LOOKUP = "1"
+```
+
+What leaves the device:
+
+| Service | When | What it receives |
+|---|---|---|
+| `ip-api.com` | only with `GEO_LOOKUP = "1"`, after a burst's NTP sync and MQTT publish | your public IP address, which it maps to a location |
+| `api.open-meteo.com` | every burst, with or without the lookup | your public IP address and the coordinates: the looked-up ones, or the fixed ones |
+
+- Both requests are plain HTTP with no authentication. Anything on the network path can read them, and can
+  change the reply and so set the watch's time zone and weather location.
+- The lookup adds at most 8 s of WiFi-on time per burst. If it fails, the watch keeps its stored time zone
+  and fetches weather for the fixed coordinates.
+- ip-api.com's free tier is for non-commercial use only.
+- The time zone is stored, so it stays in use if you later build without `GEO_LOOKUP`.
+
 ## Project layout
 
 ```
