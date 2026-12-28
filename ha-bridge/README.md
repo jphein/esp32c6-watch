@@ -35,7 +35,7 @@ the 2 Tuya minisplits (Layer A below) light up once integrated.
 
 1. Node-RED → menu → Import → paste `climate-bridge.flow.json`.
 2. **Broker config** (`watch-mqtt`): open it, confirm host `192.0.2.10:1883`, and set the
-   username/password (`jp` / your mosquitto pw) under Security. (Not stored in the file.)
+   username/password (`<mqtt-user>` / your mosquitto pw) under Security. (Not stored in the file.)
 3. **HA server nodes** (`climate.* changed` + `climate.set_*`): open each, and in the
    *Server* dropdown re-select your existing Home Assistant connection (the placeholder
    `ha_server_ref` won't resolve on import — this is normal Node-RED behavior).
@@ -50,10 +50,10 @@ the 2 Tuya minisplits (Layer A below) light up once integrated.
 
 ## Test
 
-- `mosquitto_sub -h 192.0.2.10 -u jp -P … -t 'watch/climate/#' -v` → you should see a
+- `mosquitto_sub -h 192.0.2.10 -u <mqtt-user> -P … -t 'watch/climate/#' -v` → you should see a
   retained `…/state` line per climate entity within a few seconds of deploy.
 - Publish a command by hand:
-  `mosquitto_pub -h 192.0.2.10 -u jp -P … -t 'watch/climate/<oid>/set' -m '{"set":70}'`
+  `mosquitto_pub -h 192.0.2.10 -u <mqtt-user> -P … -t 'watch/climate/<oid>/set' -m '{"set":70}'`
   → the entity's setpoint changes in HA. Then `{"mode":"cool"}` → mode changes.
 - Then the watch's Climate screen mirrors it (once Layer B firmware ships).
 
@@ -143,7 +143,7 @@ drop `grid` and map `grid_import` + `grid_export` instead (the function computes
 
 ## Test
 
-- `mosquitto_sub -h 192.0.2.10 -u jp -P … -t 'watch/energy/#' -v` → within a few seconds of
+- `mosquitto_sub -h 192.0.2.10 -u <mqtt-user> -P … -t 'watch/energy/#' -v` → within a few seconds of
   deploy you should see a retained `watch/energy/state {...}` line plus `watch/energy/avail online`.
 - Move a mapped sensor in HA (or wait for solar to change) → the retained `state` payload updates.
 - Stop the flow / Node-RED → `watch/energy/avail` flips to `offline` (the LWT) → the watch's

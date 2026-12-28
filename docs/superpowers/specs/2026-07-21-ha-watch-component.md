@@ -22,7 +22,7 @@ swaps: `src/net/mqtt_climate.rs` → `src/net/http_climate.rs`.
 ## Why this is cleaner than the MQTT/Node-RED path
 
 - The MQTT climate path was baked to `MQTT_BROKER="<broker-ip>:1883"` — a **the server VLAN**
-  address, **firewalled off the watch's the roam VLAN roam network** (<roam-subnet>). It
+  address, **firewalled off the watch's roam VLAN** (<roam-subnet>). It
   could not actually reach the broker from roam; the feature was never provable
   end-to-end on-glass. (Same class of bug the STT gateway hit and solved by moving
   the endpoint onto a roam-reachable IP.)
@@ -48,9 +48,9 @@ core runs host-networked so a bound socket answers on every leg:
 | the server VLAN (server) | <ha-server-ip> | default gw leg; behind Caddy `<ha-hostname>` |
 | the iot VLAN | <ha-iot-ip> | MQTT `ha-iot` leg |
 | another VLAN | <ha-other-ip> | |
-| **the roam VLAN (roam)** | **<ha-roam-ip>** | **same L2 as the watch** — no inter-VLAN routing |
+| **roam VLAN** | **<ha-roam-ip>** | **same L2 as the watch** — no inter-VLAN routing |
 
-The watch associates to SSID `roam` (the roam VLAN, <roam-subnet>). HA already has a
+The watch associates to SSID `<ssid>` (the roam VLAN, <roam-subnet>). HA already has a
 **the roam VLAN leg at <ha-roam-ip>** on the same L2 — so a socket the component binds on
 `0.0.0.0:<port>` is reachable from the watch **same-subnet**, exactly like the
 MQTT broker's <ha-roam-ip> leg is.
@@ -60,7 +60,7 @@ MQTT broker's <ha-roam-ip> leg is.
 The `esp32c6_watch` integration starts **its own `aiohttp` web server on a
 dedicated plain-HTTP port (default `8124`), bound to `0.0.0.0`**, inside HA's event
 loop (via `aiohttp.web.AppRunner` + `TCPSite`, torn down on unload). Because HA
-core is host-networked, that socket answers on the the roam VLAN leg:
+core is host-networked, that socket answers on the roam VLAN leg:
 
 ```
 watch (<roam-subnet>, plain HTTP) ──> http://<ha-roam-ip>:8124/watch/...  ──> esp32c6_watch component ──> hass.states / climate.* services
@@ -83,7 +83,7 @@ addon are reachable per-leg), but it is the single unproven assumption.
 
 If the in-process bind is *not* externally reachable on HAOS for some reason, run
 the endpoints as normal `HomeAssistantView`s on HA's HTTPS :8123 and put a **dumb
-plain-HTTP→HTTPS reverse proxy on <proxy-host>'s the roam VLAN leg (<proxy-roam-ip>)** — the exact
+plain-HTTP→HTTPS reverse proxy on <proxy-host>'s roam VLAN leg (<proxy-roam-ip>)** — the exact
 box/pattern the STT gateway uses (`watch_bridge.py` on <proxy-host> :8090). The watch
 then targets `http://<proxy-roam-ip>:<port>`. This reintroduces one thin hop (no logic,
 no broker) but is strictly a contingency; the primary design needs no extra host.
@@ -282,7 +282,7 @@ like `ota_http`) rather than in stack arrays, so the `climate_task` future shrin
 - `crates/climate-model` host tests: **unchanged and still pass** (crate untouched).
 - Component: unit-test the JSON builders + capability mapping against the recorded
   live entity attributes (Nest heat_cool, minisplit auto). Manual: `curl
-  http://<ha-server-ip>:8124/watch/climate/state` (or the the roam VLAN leg from a roam host)
+  http://<ha-server-ip>:8124/watch/climate/state` (or the roam VLAN leg from a roam host)
   once installed.
 - On-glass (JP-gated): install component → open Climate on the watch → see the
   roster → adjust a setpoint → device responds → close → mesh recovers. Then Energy.

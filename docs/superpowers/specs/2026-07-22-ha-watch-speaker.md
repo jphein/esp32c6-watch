@@ -147,7 +147,7 @@ non-zero exit → `RuntimeError` (surfaces in the service call, queue untouched)
    the watch's I2S TX expects (endianness/rate/mono). Verify by capturing one clip:
    `curl -o clip.pcm .../watch/announce` and inspecting length/rate, or playing it on
    glass.
-3. **Endpoint reachability on the the roam VLAN leg** — same unproven point as the base
+3. **Endpoint reachability on the roam VLAN leg** — same unproven point as the base
    component (host-networked bind reachable at `<ha-roam-ip>:8124`); the announce
    endpoints share that fate.
 4. **`tts.speak` round-trip** — target `media_player.esp32_c6_watch` from an

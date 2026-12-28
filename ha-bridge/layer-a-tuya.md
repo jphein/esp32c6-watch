@@ -83,7 +83,7 @@ python3 -m tinytuya scan            # LAN broadcast scan → IP + id + protocol 
 - **`local_key` rotates on re-pair.** If you ever delete + re-add a minisplit in the app,
   re-run the wizard and update the key in LocalTuya.
 - Keep `devices.json` **private** — the `key` is a device secret (treat like a password;
-  don't commit it). Consider stashing the two keys in Vaultwarden.
+  don't commit it). Consider stashing the two keys in your password manager.
 
 ---
 
@@ -205,7 +205,7 @@ mosquitto_pub -h <broker-ip> -u <user> -P '<mqtt pw>' -t 'watch/climate/bedroom_
 ```
 (Per the `ha` skill's per-VLAN-leg rule: `<broker-ip>` is the broker address the bridge/watch
 use; the HA-VM Mosquitto also answers on `<ha-server-ip>`. If a client is on the iot VLAN/11, target
-that VLAN's leg. The bridge + watch are on the the server VLAN path.)
+that VLAN's leg. The bridge + watch are on the server VLAN path.)
 
 ---
 

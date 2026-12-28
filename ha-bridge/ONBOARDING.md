@@ -45,11 +45,11 @@ battery/solar/grid. Same broker, its own client id, so both flows coexist.
 
 ```sh
 # retained state should appear within a few seconds of Deploy
-mosquitto_sub -h 192.0.2.10 -u jp -P "$(bw get password mosquitto)" -t 'watch/climate/#' -v
+mosquitto_sub -h 192.0.2.10 -u <mqtt-user> -P "$(bw get password mosquitto)" -t 'watch/climate/#' -v
 #   → one retained  watch/climate/<entity>/state {...}  per climate entity
 #   → one retained  watch/climate/roster  ["living_room","bedroom",...]
 
-mosquitto_sub -h 192.0.2.10 -u jp -P "$(bw get password mosquitto)" -t 'watch/energy/#'  -v
+mosquitto_sub -h 192.0.2.10 -u <mqtt-user> -P "$(bw get password mosquitto)" -t 'watch/energy/#'  -v
 #   → watch/energy/state {"battery_pct":..,"solar_w":..,"grid_w":..,"charging":..}
 #   → watch/energy/avail online
 ```
@@ -58,11 +58,11 @@ mosquitto_sub -h 192.0.2.10 -u jp -P "$(bw get password mosquitto)" -t 'watch/en
 
 ```sh
 # set a thermostat's target — <oid> = entity_id minus "climate." (e.g. living_room)
-mosquitto_pub -h 192.0.2.10 -u jp -P "$(bw get password mosquitto)" \
+mosquitto_pub -h 192.0.2.10 -u <mqtt-user> -P "$(bw get password mosquitto)" \
   -t 'watch/climate/<oid>/set' -m '{"set":70}'
 #   → the entity's setpoint changes in HA
 
-mosquitto_pub -h 192.0.2.10 -u jp -P "$(bw get password mosquitto)" \
+mosquitto_pub -h 192.0.2.10 -u <mqtt-user> -P "$(bw get password mosquitto)" \
   -t 'watch/climate/<oid>/set' -m '{"mode":"cool"}'
 #   → the entity's HVAC mode changes in HA
 ```
