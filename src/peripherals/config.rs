@@ -7,6 +7,7 @@
 
 use embedded_storage::{ReadStorage, Storage};
 use esp_println::println;
+use weather_model::TempUnit;
 
 /// Byte offset of the BACKUP record slot inside the `config` partition (64KB —
 /// the record itself is ~112B at the start). One flash sector (4KB) past the
@@ -67,6 +68,8 @@ const REC_LEN_V6: usize = 6 + 1 + 1 + 1 + 32 + 1 + 64 + 1 + 1 + 1 + 1 + 1 + 1 + 
 /// makes a watch start talking on its own; the first save rewrites v7 in place.
 const MAGIC_V7: [u8; 6] = *b"SWCFG7";
 const REC_LEN_V7: usize = REC_LEN_V6 + 1;
+
+const TZ_SLOT: u32 = 0x2000;
 
 /// Volume byte (offset 111, v6): step level is the low nibble; bit 4 is mute.
 const VOL_LEVEL_MASK: u8 = 0x0F;
@@ -145,6 +148,7 @@ impl ButtonAction {
 const UNITS_CLK_24H: u8 = 0x01;
 /// Units flags bit 1: temperature in Fahrenheit (CFG `U` value `F|..`).
 const UNITS_TEMP_F: u8 = 0x02;
+const UNITS_TEMP_MANUAL: u8 = 0x04;
 
 /// Radios flags bit 0 (#46): start BLE advertising at boot (persisted toggle —
 /// keeps the Bermuda/HA room-tracking registration alive across OTA reboots).
@@ -164,8 +168,9 @@ pub struct WatchConfig {
     pub pass: heapless::String<64>,
     /// Boot default watchface page (CFG key `S`), clamped 0..=3 at apply.
     pub default_page: u8,
-    /// °F (vs °C) display temperature (CFG key `U`).
-    pub units_temp_f: bool,
+    /// Display temperature unit (CFG key `U`).
+    pub units_temp: TempUnit,
+    pub units_temp_manual: bool,
     /// 24-hour (vs 12-hour) clock (CFG key `U`).
     pub units_clk_24h: bool,
     /// Active theme scheme: 0 Midnight · 1 Paper · 2 Amber · 3 Violet.
@@ -201,6 +206,7 @@ pub struct WatchConfig {
     pub pwron_long: ButtonAction,
     /// Read notifications aloud (#read-aloud, v7). Defaults to on-demand.
     pub speak: SpeakMode,
+    pub tz_rule: local_time::Rule,
 }
 
 impl Default for WatchConfig {
@@ -212,7 +218,8 @@ impl Default for WatchConfig {
             pass: heapless::String::new(),
             default_page: 0,
             // Fleet defaults (smol units.rs `Units::default`): °F + 12h.
-            units_temp_f: true,
+            units_temp: TempUnit::Fahrenheit,
+            units_temp_manual: false,
             units_clk_24h: false,
             // Amber by default (JP 2026-07-23). Applies to fresh devices AND
             // v1/v2 records (which lack the theme byte and take this default);
@@ -231,6 +238,7 @@ impl Default for WatchConfig {
             pwron_long: ButtonAction::PowerMenu,
             // On-demand, not Auto — see SpeakMode's docs for why.
             speak: SpeakMode::OnDemand,
+            tz_rule: local_time::Rule::try_from(local_time::DEFAULT_RULE).unwrap_or_default(),
         }
     }
 }
@@ -280,6 +288,26 @@ fn checksum(buf: &[u8]) -> u16 {
 /// write — freeze/power-loss mid-save — falls back to the previous save's
 /// values instead of factory defaults). The next `save` re-heals both slots.
 pub fn load(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
+    let cfg = load_settings(flash, offset)?;
+    let tz_rule = load_tz(flash, offset + TZ_SLOT).unwrap_or_else(|| cfg.tz_rule.clone());
+    Some(WatchConfig { tz_rule, ..cfg })
+}
+
+fn load_tz(flash: &mut impl ReadStorage, offset: u32) -> Option<local_time::Rule> {
+    let mut buf = [0u8; local_time::RECORD_LEN];
+    flash.read(offset, &mut buf).ok()?;
+    local_time::decode_record(&buf)
+}
+
+fn save_tz(flash: &mut impl Storage, offset: u32, rule: &local_time::Rule) -> Result<(), ()> {
+    let stored = load_tz(flash, offset);
+    if stored.as_deref().unwrap_or(local_time::DEFAULT_RULE) == rule.as_str() {
+        return Ok(());
+    }
+    flash.write(offset, &local_time::encode_record(rule)).map_err(|_| ())
+}
+
+fn load_settings(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
     if let Some(cfg) = load_slot(flash, offset) {
         return Some(cfg);
     }
@@ -328,17 +356,19 @@ fn load_slot(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
     let mut pass = heapless::String::new();
     let _ = pass.push_str(core::str::from_utf8(pass_bytes).unwrap_or(""));
     let defaults = WatchConfig::default();
-    let (default_page, units_temp_f, units_clk_24h) = if v2plus {
+    let (default_page, units_temp, units_temp_manual, units_clk_24h) = if v2plus {
         let flags = buf[107];
         (
             buf[106].min(3),
-            flags & UNITS_TEMP_F != 0,
+            if flags & UNITS_TEMP_F != 0 { TempUnit::Fahrenheit } else { TempUnit::Celsius },
+            flags & UNITS_TEMP_MANUAL != 0,
             flags & UNITS_CLK_24H != 0,
         )
     } else {
         (
             defaults.default_page,
-            defaults.units_temp_f,
+            defaults.units_temp,
+            defaults.units_temp_manual,
             defaults.units_clk_24h,
         )
     };
@@ -392,7 +422,8 @@ fn load_slot(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
         ssid,
         pass,
         default_page,
-        units_temp_f,
+        units_temp,
+        units_temp_manual,
         units_clk_24h,
         theme,
         ble_on,
@@ -407,6 +438,7 @@ fn load_slot(flash: &mut impl ReadStorage, offset: u32) -> Option<WatchConfig> {
         pwron_short,
         pwron_long,
         speak,
+        tz_rule: defaults.tz_rule,
     })
 }
 
@@ -421,7 +453,7 @@ pub fn save(flash: &mut impl Storage, offset: u32, cfg: &WatchConfig) -> Result<
     if res.is_ok() && save_slot(flash, offset + BACKUP_SLOT, cfg).is_err() {
         println!("[CFG] backup-slot mirror write failed (primary OK)");
     }
-    res
+    res.and_then(|()| save_tz(flash, offset + TZ_SLOT, &cfg.tz_rule))
 }
 
 fn save_slot(flash: &mut impl Storage, offset: u32, cfg: &WatchConfig) -> Result<(), ()> {
@@ -437,7 +469,8 @@ fn save_slot(flash: &mut impl Storage, offset: u32, cfg: &WatchConfig) -> Result
     buf[42..42 + pb.len().min(64)].copy_from_slice(&pb[..pb.len().min(64)]);
     buf[106] = cfg.default_page.min(3);
     buf[107] = (if cfg.units_clk_24h { UNITS_CLK_24H } else { 0 })
-        | (if cfg.units_temp_f { UNITS_TEMP_F } else { 0 });
+        | (if cfg.units_temp == TempUnit::Fahrenheit { UNITS_TEMP_F } else { 0 })
+        | (if cfg.units_temp_manual { UNITS_TEMP_MANUAL } else { 0 });
     buf[108] = cfg.theme.min(3);
     // Radios flags (offset 109): bit 0 BLE · bit 1 mesh · bit 2 wifi
     // forced-off · bit 3 touch-sound muted; bits 4..7 reserved (MAGIC_V5 docs).

@@ -6,6 +6,8 @@
 #[allow(dead_code)]
 pub mod buildcfg;
 pub mod familiar;
+pub mod geo_tz;
+pub mod http;
 // Temporary stand-in for the `crates/climate-model` crate (built in parallel on
 // feat/climate-model). Delete on integration — see the module docs. Silence
 // dead-code until the bidirectional climate session is wired from main.rs.
