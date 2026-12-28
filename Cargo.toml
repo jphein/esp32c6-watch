@@ -338,7 +338,7 @@ embedded-hal-bus = "0.3.0"
 # esp-hal 1.1.2 — labels spike-scry, 2026-09-01).
 mfrc522 = { version = "0.8", optional = true, default-features = false }
 heapless = "0.9"
-u8g2-fonts = "0.8.0"
+u8g2-fonts = "0.9.1"
 
 # Local workspace crates (smol-port). Pure-logic, no_std, host-unit-tested.
 # #55: write-range guard math for GuardedFlash (the FlashMutex wrapper) —
