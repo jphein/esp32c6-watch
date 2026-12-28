@@ -1246,7 +1246,7 @@ impl ShellUi {
     /// Clamps the current page back into the (possibly shorter) range.
     pub fn rebuild_launcher(&self) {
         let Some(ui) = self.ui.as_ref() else { return; };
-        let (tiles, titles) = build_launcher_pages();
+        let (tiles, titles) = launcher_pages_for(ui);
         let pages = titles.len().max(1) as i32;
         ui.set_launcher_page_count(pages);
         ui.set_launcher_page(ui.get_launcher_page().min(pages - 1).max(0));
@@ -2673,8 +2673,7 @@ fn build_scene(
     // (The old Flickable + content-height plumbing is gone with the paged
     // launcher: page geometry is fixed per layout, nothing to measure.)
     // The layout owns the slot count (#94): chunk by what the grid strides by.
-    let slots = usize::try_from(ui.get_launcher_slots()).unwrap_or(1).max(1);
-    let (launcher_tiles, launcher_titles) = build_launcher_pages(slots);
+    let (launcher_tiles, launcher_titles) = launcher_pages_for(&ui);
     ui.set_launcher_page_count(launcher_titles.len().max(1) as i32);
     ui.set_launcher_titles(ModelRc::from(Rc::new(VecModel::from(launcher_titles))));
     ui.set_launcher_tiles(ModelRc::from(Rc::new(VecModel::from(launcher_tiles))));
@@ -2722,6 +2721,13 @@ fn build_scene(
 /// scene so the chunking and the grid stride are one number (#94). The
 /// tile `idx` is the app's registry position, so `launch_app(idx)` maps back
 /// through `registry::launch_state(idx)`.
+/// The launcher pages for the layout's current slot count (#94): the one place the slot count is read, shared by the boot build and
+/// `rebuild_launcher`.
+fn launcher_pages_for(ui: &WatchShell) -> (Vec<LauncherTile>, Vec<SharedString>) {
+    let slots = usize::try_from(ui.get_launcher_slots()).unwrap_or(1).max(1);
+    build_launcher_pages(slots)
+}
+
 fn build_launcher_pages(slots: usize) -> (Vec<LauncherTile>, Vec<SharedString>) {
     use crate::apps::registry::{AppDescriptor, Section, REGISTRY};
     let tile = |idx: usize, d: &AppDescriptor| LauncherTile {
