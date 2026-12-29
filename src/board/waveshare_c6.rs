@@ -56,6 +56,33 @@ pub mod ui {
     pub const SHADE_CARD_PITCH: u16 = 92;
     /// Visible shade cards (the ring holds up to 8; overlay shows "+N").
     pub const SHADE_CARDS: usize = 4;
+
+    /// #95: tap targets inside the bottom HOLD band (`start_y >= EDGE_BOTTOM_Y`,
+    /// 427). A hold may not START on one: a fired hold swallows the lift, so
+    /// the tap would be stolen by the switcher. Rows are (page, x0, x1, y0, y1),
+    /// inclusive like `STORY_PAUSE_RECT`; page -1 means every watchface page
+    /// (0 clock, 1 sensors, 2 system, 3 power, 4 mesh). Each row MUST match the
+    /// scene file it names: scene geometry and this table change together.
+    pub const HOLD_EXCLUDE: &[(i32, u16, u16, u16, u16)] = &[
+        // shell.slint `dots`: centred, 160 wide, y448, h44 (every page).
+        (-1, 125, 284, 448, 491),
+        // clock.slint chips row (CPU, GYRO, APPS): centred, 330 wide, y402, h44.
+        (0, 40, 369, 402, 445),
+        // power.slint REBOOT: centred 180 wide plus 8 px hit pad each side,
+        // y410 with 8 px pad above, bottom edge at 446.
+        (3, 107, 302, 402, 445),
+    ];
+
+    // Every row lies on the panel and is a real rect.
+    const _: () = {
+        let mut i = 0;
+        while i < HOLD_EXCLUDE.len() {
+            let (_, x0, x1, y0, y1) = HOLD_EXCLUDE[i];
+            assert!(x0 <= x1 && y0 <= y1);
+            assert!(x1 < super::LCD_WIDTH && y1 < super::LCD_HEIGHT);
+            i += 1;
+        }
+    };
 }
 
 // === Board identity for the UI (Luna's §1d — BOARD-FACT retirement) ===
