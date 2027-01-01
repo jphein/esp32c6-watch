@@ -40,6 +40,18 @@ pub enum Auth<'a> {
     Sign(&'a str),
 }
 
+impl Auth<'_> {
+    /// The mode as a fixed mark. The firmware prints it at boot, so it is in the image, where `tools/build-s3.sh`
+    /// reads it. It holds no part of a key.
+    pub const fn mark(&self) -> &'static str {
+        match self {
+            Auth::Sign(_) => "SCRYAUTH:signed|",
+            Auth::Token(t) if t.is_empty() => "SCRYAUTH:no-key|",
+            Auth::Token(_) => "SCRYAUTH:clear-token|",
+        }
+    }
+}
+
 /// True for a signing key: 64 lowercase hex characters.
 pub const fn valid_key(k: &str) -> bool {
     k.len() == KEY_LEN && lower_hex(k.as_bytes())

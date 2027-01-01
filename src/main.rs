@@ -2530,6 +2530,8 @@ async fn main(_spawner: Spawner) -> ! {
     #[cfg(feature = "scry")]
     let mut kiosk = crate::apps::scry_kiosk::Kiosk::new();
     #[cfg(feature = "scry")]
+    println!("[SCRY] {}", crate::net::scry_client::AUTH_MARK);
+    #[cfg(feature = "scry")]
     if scry.present() {
         crate::net::net_task::send(crate::net::net_task::NetCmd::Raise(
             crate::net::net_task::Hold::Scry,
