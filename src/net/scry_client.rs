@@ -6,8 +6,10 @@
 //!   via `SCRY_HOST` ("ip:port", default the proxy host admin leg). The station
 //!   joins the ADMIN network: the proxy host has no lab-network leg and iot is firewalled
 //!   away from it (labels, measured — not assumed).
-//! - Auth: every route takes `?k=<token>`, token = HMAC(secret,"station-<id>")
-//!   [:12], baked via `SCRY_TOKEN` (the secret itself never leaves the workstation).
+//! - Auth: signed calls (`SCRY_SIGN_KEY`, 64 hex; `scry_proto::sign` has the rules
+//!   and the tests). No key crosses the network: each call is signed with a
+//!   one-time number from the answer before it. Without `SCRY_SIGN_KEY` the build
+//!   is a legacy station that sends `?k=<token>` (`SCRY_TOKEN`) in clear.
 //! - `POST /tap/<UID>` resolves the uid→host binding server-side, fires the
 //!   HA summon webhook + chronicle note, answers `{"host":"routerhost"}` or
 //!   `{"host":null,...}` for an unbound sigil.
@@ -19,23 +21,29 @@
 //! blit — a full-frame buffer never exists (the spike measured 2,961 ms per
 //! fetch+blit this way; the wire is the cost, the SPI half is noise).
 
-use alloc::vec;
+use alloc::{string::String, vec};
+use core::cell::RefCell;
 
 use embassy_net::{tcp::TcpSocket, Stack};
+use embassy_sync::blocking_mutex::{raw::CriticalSectionRawMutex, Mutex};
 use embassy_time::{with_timeout, Duration};
 use esp_println::println;
+use scry_proto::sign::{self, after_answer, Auth, Call, Head, Nonce, Step, TapAddress};
 
 /// Station API endpoint, "ip:port". The proxy host's ADMIN leg — see the module doc.
 pub const HOST: &str = match option_env!("SCRY_HOST") {
     Some(h) => h,
     None => "192.0.2.10:7787",
 };
-/// Station capability token (`?k=`). Empty = unauthenticated build; the
-/// server refuses, which is the honest failure.
-pub const TOKEN: &str = match option_env!("SCRY_TOKEN") {
-    Some(t) => t,
-    None => "",
-};
+/// Signed calls or the legacy token, from the build environment. In a `const`, so
+/// a malformed `SCRY_SIGN_KEY` stops the build; it never falls back to the token.
+/// Neither set = unauthenticated build; the server refuses, the honest failure.
+const AUTH: Auth<'static> =
+    sign::auth_from_env(option_env!("SCRY_SIGN_KEY"), option_env!("SCRY_TOKEN"));
+
+/// The newest number the glass handed out. Taken, not copied: each signs one call.
+static NEXT_NUMBER: Mutex<CriticalSectionRawMutex, RefCell<Option<Nonce>>> =
+    Mutex::new(RefCell::new(None));
 
 /// Panel geometry — the contract's, restated where the strip math lives.
 pub const FRAME_W: usize = 320;
@@ -46,7 +54,7 @@ const STRIP_BYTES: usize = FRAME_W * STRIP_ROWS * 2;
 const FRAME_BYTES: usize = FRAME_W * FRAME_H * 2;
 
 /// Longest host name accepted from `/tap` — the tested parser's bound.
-pub use scry_proto::{HOST_CAP, URL_CAP};
+pub use scry_proto::HOST_CAP;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// Per-read inactivity budget. The spike's whole frame is ~3 s; a socket
@@ -56,10 +64,11 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(8);
 pub enum TapOutcome {
     /// The sigil is bound: paint `/screen/<host>`. `inscribe` is set on the
     /// tap that consumed an imbue: the card's URL, for the station to write
-    /// onto the tag while it is still on the pad (the inscribe rite).
+    /// onto the tag while it is still on the pad (the inscribe rite), or the
+    /// reason it must not.
     Bound {
         host: heapless::String<HOST_CAP>,
-        inscribe: Option<heapless::String<URL_CAP>>,
+        inscribe: TapAddress,
     },
     /// Unbound sigil: paint `/screen-unbound/<uid>` once.
     Unbound,
@@ -70,13 +79,49 @@ fn endpoint() -> Option<(embassy_net::Ipv4Address, u16)> {
     crate::net::mqtt_ha::parse_broker(HOST)
 }
 
-/// One short request/response exchange (the `/tap` POST). Returns the raw
-/// response (headers + body) up to `buf`'s length.
-async fn exchange<'b>(
-    stack: Stack<'static>,
-    request: &str,
-    buf: &'b mut [u8],
-) -> Result<&'b [u8], &'static str> {
+/// One request, and the number it was signed with. On the heap: this runs inside
+/// main's loop, and a buffer here would count against its stack floor (#59).
+fn request(call: &Call<'_>) -> Result<(String, Option<Nonce>), &'static str> {
+    let number = match AUTH {
+        Auth::Sign(_) => NEXT_NUMBER.lock(|n| n.borrow_mut().take()),
+        Auth::Token(_) => None,
+    };
+    let mut req = String::with_capacity(512);
+    sign::write_request(&mut req, AUTH, call, HOST, number.as_ref())
+        .map_err(|_| "unusable uid or host name")?;
+    Ok((req, number))
+}
+
+/// Keep the number this answer brought, and decide what happens next.
+fn learn(head: &[u8], retries: u8) -> Step {
+    let head = Head::parse(core::str::from_utf8(head).unwrap_or(""));
+    let fresh = head.nonce.is_some();
+    if fresh {
+        NEXT_NUMBER.lock(|n| *n.borrow_mut() = head.nonce);
+    }
+    let step = after_answer(AUTH, head.status, fresh, retries);
+    if let Step::Fail(why) = &step {
+        println!("[SCRY] glass answered {}: {why}", head.status);
+    }
+    step
+}
+
+fn head_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+async fn write_all(socket: &mut TcpSocket<'_>, mut b: &[u8]) -> Result<(), &'static str> {
+    while !b.is_empty() {
+        match socket.write(b).await {
+            Ok(0) | Err(_) => return Err("write failed"),
+            Ok(n) => b = &b[n..],
+        }
+    }
+    Ok(())
+}
+
+/// Send one request and read the whole answer, up to `buf`'s length.
+async fn send(stack: Stack<'static>, req: &str, buf: &mut [u8]) -> Result<usize, &'static str> {
     let (ip, port) = endpoint().ok_or("bad SCRY_HOST (want ip:port)")?;
     let mut rx = vec![0u8; 1024];
     let mut tx = vec![0u8; 512];
@@ -84,64 +129,57 @@ async fn exchange<'b>(
     socket.set_timeout(Some(STALL_TIMEOUT));
     match with_timeout(CONNECT_TIMEOUT, socket.connect((ip, port))).await {
         Ok(Ok(())) => {}
-        Ok(Err(_)) => return Err("tap: connect refused"),
-        Err(_) => return Err("tap: connect timeout"),
+        Ok(Err(_)) => return Err("connect refused"),
+        Err(_) => return Err("connect timeout"),
     }
-    socket
-        .write(request.as_bytes())
-        .await
-        .map_err(|_| "tap: write failed")?;
+    write_all(&mut socket, req.as_bytes()).await?;
     let mut n = 0usize;
-    loop {
-        if n == buf.len() {
-            break;
-        }
+    while n < buf.len() {
         match socket.read(&mut buf[n..]).await {
-            Ok(0) => break,
+            Ok(0) | Err(_) => break, // whatever arrived is what we parse
             Ok(m) => n += m,
-            Err(_) => break, // whatever arrived is what we parse
         }
     }
     socket.abort();
-    Ok(&buf[..n])
+    Ok(n)
+}
+
+/// One short call (`/tap`, `/inscribed`), signed again once if its number ran
+/// out. Returns the body and the number the answered call was signed with.
+async fn exchange<'b>(
+    stack: Stack<'static>,
+    call: Call<'_>,
+    buf: &'b mut [u8],
+) -> Result<(&'b str, Option<Nonce>), &'static str> {
+    let mut retries = 0u8;
+    let (body, signed_with) = loop {
+        let (req, number) = request(&call)?;
+        let n = send(stack, &req, buf).await?;
+        let head = head_end(&buf[..n]).ok_or("no answer head")?;
+        match learn(&buf[..head], retries) {
+            Step::Done => break (head + 4..n, number),
+            Step::SignAgain => retries += 1,
+            Step::Fail(why) => return Err(why),
+        }
+    };
+    let body = core::str::from_utf8(&buf[body]).map_err(|_| "non-utf8 answer")?;
+    Ok((body, signed_with))
 }
 
 /// POST the tap. The server does the uid→host mapping, the HA summon and the
 /// chronicle note — firmware stays dumb (#540's ruling, HTTP-as-the-path).
 pub async fn post_tap(stack: Stack<'static>, uid: &str) -> TapOutcome {
-    let mut req: heapless::String<192> = heapless::String::new();
-    {
-        use core::fmt::Write as _;
-        if write!(
-            req,
-            "POST /tap/{uid}?k={TOKEN} HTTP/1.0\r\nHost: {HOST}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        )
-        .is_err()
-        {
-            return TapOutcome::Failed("tap: request too long");
-        }
-    }
-    let mut buf = [0u8; 1024];
-    let resp = match exchange(stack, req.as_str(), &mut buf).await {
+    let mut buf = vec![0u8; 1024];
+    let (body, signed_with) = match exchange(stack, Call::Tap(uid), &mut buf).await {
         Ok(r) => r,
         Err(e) => return TapOutcome::Failed(e),
     };
-    let Ok(text) = core::str::from_utf8(resp) else {
-        return TapOutcome::Failed("tap: non-utf8 response");
-    };
-    if !text.starts_with("HTTP/1.0 200") && !text.starts_with("HTTP/1.1 200") {
-        println!(
-            "[SCRY] tap refused: {}",
-            echo_safe::Escaped(text.lines().next().unwrap_or("?"))
-        );
-        return TapOutcome::Failed("tap: non-200 (token? binding route?)");
-    }
     // Peel the host field with the host-TESTED parser (scry-proto): bound /
     // unbound / rejected, adversarial against a truncated or malformed body.
-    match scry_proto::parse_tap_host(text) {
+    match scry_proto::parse_tap_host(body) {
         scry_proto::TapHost::Bound(h) => TapOutcome::Bound {
             host: h,
-            inscribe: scry_proto::parse_tap_inscribe(text),
+            inscribe: sign::tap_address(body, AUTH, signed_with.as_ref()),
         },
         scry_proto::TapHost::Unbound => TapOutcome::Unbound,
         scry_proto::TapHost::Rejected(why) => {
@@ -159,38 +197,12 @@ pub async fn post_inscribed(
     uid: &str,
     verdict: Result<u8, &str>,
 ) -> Result<(), &'static str> {
-    let mut body: heapless::String<160> = heapless::String::new();
-    {
-        use core::fmt::Write as _;
-        let r = match verdict {
-            Ok(pages) => write!(body, "{{\"ok\":true,\"pages\":{pages}}}"),
-            Err(why) => write!(body, "{{\"ok\":false,\"why\":\"{why}\"}}"),
-        };
-        if r.is_err() {
-            return Err("inscribed: body too long");
-        }
-    }
-    let mut req: heapless::String<384> = heapless::String::new();
-    {
-        use core::fmt::Write as _;
-        if write!(
-            req,
-            "POST /inscribed/{uid}?k={TOKEN} HTTP/1.0\r\nHost: {HOST}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )
-        .is_err()
-        {
-            return Err("inscribed: request too long");
-        }
-    }
-    let mut buf = [0u8; 256];
-    let resp = exchange(stack, req.as_str(), &mut buf).await?;
-    let text = core::str::from_utf8(resp).unwrap_or("");
-    if text.starts_with("HTTP/1.0 200") || text.starts_with("HTTP/1.1 200") {
-        Ok(())
-    } else {
-        Err("inscribed: non-200")
-    }
+    let body = match verdict {
+        Ok(pages) => alloc::format!("{{\"ok\":true,\"pages\":{pages}}}"),
+        Err(why) => alloc::format!("{{\"ok\":false,\"why\":\"{why}\"}}"),
+    };
+    let mut buf = vec![0u8; 1024];
+    exchange(stack, Call::Inscribed(uid, &body), &mut buf).await.map(|_| ())
 }
 
 /// Stream the station's resting face (`/screen-idle`, contract v4: gradient
@@ -200,7 +212,7 @@ pub async fn fetch_idle(
     stack: Stack<'static>,
     blit: &mut dyn FnMut(u16, u16, &[u8]),
 ) -> Result<(), &'static str> {
-    fetch_frame(stack, FramePath::Idle, blit).await
+    fetch_frame(stack, Call::Idle, blit).await
 }
 
 /// Stream one status frame, handing each 8-row strip (big-endian RGB565
@@ -216,46 +228,37 @@ pub async fn fetch_screen(
     uid: &str,
     blit: &mut dyn FnMut(u16, u16, &[u8]),
 ) -> Result<(), &'static str> {
-    let path = match host {
-        Some(h) => FramePath::Host(h),
-        None => FramePath::Unbound(uid),
+    let call = match host {
+        Some(h) => Call::Screen(h),
+        None => Call::Unbound(uid),
     };
-    fetch_frame(stack, path, blit).await
+    fetch_frame(stack, call, blit).await
 }
 
-enum FramePath<'a> {
-    Idle,
-    Host(&'a str),
-    Unbound(&'a str),
-}
-
+/// One frame, signed again once if its number ran out. Nothing is blitted from a
+/// refused call.
 async fn fetch_frame(
     stack: Stack<'static>,
-    path: FramePath<'_>,
+    call: Call<'_>,
     blit: &mut dyn FnMut(u16, u16, &[u8]),
 ) -> Result<(), &'static str> {
-    let (ip, port) = endpoint().ok_or("bad SCRY_HOST (want ip:port)")?;
-    let mut req: heapless::String<192> = heapless::String::new();
-    {
-        use core::fmt::Write as _;
-        let r = match path {
-            FramePath::Idle => write!(
-                req,
-                "GET /screen-idle?k={TOKEN} HTTP/1.0\r\nHost: {HOST}\r\nConnection: close\r\n\r\n"
-            ),
-            FramePath::Host(h) => write!(
-                req,
-                "GET /screen/{h}?k={TOKEN} HTTP/1.0\r\nHost: {HOST}\r\nConnection: close\r\n\r\n"
-            ),
-            FramePath::Unbound(uid) => write!(
-                req,
-                "GET /screen-unbound/{uid}?k={TOKEN} HTTP/1.0\r\nHost: {HOST}\r\nConnection: close\r\n\r\n"
-            ),
-        };
-        if r.is_err() {
-            return Err("screen: request too long");
-        }
+    let mut retries = 0u8;
+    while !fetch_once(stack, &call, retries, blit).await? {
+        retries += 1;
     }
+    Ok(())
+}
+
+/// `Ok(true)`: the frame is on the glass. `Ok(false)`: refused with a fresh
+/// number, sign again.
+async fn fetch_once(
+    stack: Stack<'static>,
+    call: &Call<'_>,
+    retries: u8,
+    blit: &mut dyn FnMut(u16, u16, &[u8]),
+) -> Result<bool, &'static str> {
+    let (ip, port) = endpoint().ok_or("bad SCRY_HOST (want ip:port)")?;
+    let (req, _) = request(call)?;
     // Heap, not stack: this future is awaited INLINE in main's loop, so a
     // stack buffer here counts against main's #59 stack floor — and 8 KiB RX
     // + a strip blew it (68,604 < 71,680, boot-loop). The watch has a heap;
@@ -270,10 +273,7 @@ async fn fetch_frame(
         Ok(Err(_)) => return Err("screen: connect refused"),
         Err(_) => return Err("screen: connect timeout"),
     }
-    socket
-        .write(req.as_bytes())
-        .await
-        .map_err(|_| "screen: write failed")?;
+    write_all(&mut socket, req.as_bytes()).await?;
 
     // --- Skip the response head (status + headers), keeping body remainder --
     let mut head = [0u8; 1024];
@@ -289,16 +289,18 @@ async fn fetch_frame(
             Err(_) => return Err("screen: read failed in header"),
         };
         head_n += n;
-        if let Some(pos) = head[..head_n].windows(4).position(|w| w == b"\r\n\r\n") {
+        if let Some(pos) = head_end(&head[..head_n]) {
             body_start = pos + 4;
             break;
         }
     }
-    {
-        let status = core::str::from_utf8(&head[..head_n.min(32)]).unwrap_or("");
-        if !status.starts_with("HTTP/1.0 200") && !status.starts_with("HTTP/1.1 200") {
-            return Err("screen: non-200 (token? unknown host?)");
+    match learn(&head[..body_start - 4], retries) {
+        Step::Done => {}
+        Step::SignAgain => {
+            socket.abort();
+            return Ok(false);
         }
+        Step::Fail(why) => return Err(why),
     }
 
     // --- Stream exactly FRAME_BYTES, strip by strip ------------------------
@@ -333,5 +335,5 @@ async fn fetch_frame(
     // FRAME_BYTES is an exact multiple of STRIP_BYTES (240 / 8 = 30), so a
     // leftover partial strip means the math above broke, not the server.
     debug_assert_eq!(strip_n, 0);
-    Ok(())
+    Ok(true)
 }

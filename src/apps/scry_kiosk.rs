@@ -30,6 +30,7 @@ use esp_println::println;
 use crate::drivers::ActivePanel;
 use crate::net::scry_client::{self, TapOutcome, FRAME_H, FRAME_W, HOST_CAP};
 use crate::peripherals::rc522::{Scry, Tap, UID_STR_CAP};
+use scry_proto::sign::TapAddress;
 
 /// Status-face refresh TIMER. ⚠️ NOT the observed cadence: this timer starts
 /// after the previous paint completes, and a frame fetch+blit costs ~3 s plus
@@ -234,8 +235,16 @@ impl Kiosk {
         let host = match scry_client::post_tap(stack, uid.as_str()).await {
             TapOutcome::Bound { host: h, inscribe } => {
                 println!("[SCRY] {} -> {} (summoned)", echo_safe::Escaped(uid.as_str()), echo_safe::Escaped(h.as_str()));
-                if let Some(url) = inscribe {
-                    Self::inscribe(stack, scry, uid.as_str(), url.as_str()).await;
+                match inscribe {
+                    TapAddress::None => {}
+                    TapAddress::Write(url) => {
+                        Self::inscribe(stack, scry, uid.as_str(), url.as_str()).await;
+                    }
+                    // Nothing touches the tag; the glass is told why.
+                    TapAddress::Refused(why) => {
+                        println!("[SCRY] NOT inscribing {uid}: {why}");
+                        Self::report(stack, uid.as_str(), Err(why)).await;
+                    }
                 }
                 Some(h)
             }
@@ -275,7 +284,7 @@ impl Kiosk {
             Some(n) => match scry.inscribe(&ndef[..n]) {
                 Ok(done) => {
                     println!(
-                        "[SCRY] inscribed {uid} <- {url} ({} pages{})",
+                        "[SCRY] inscribed {uid} ({} pages{})",
                         done.pages,
                         if done.already { ", already carried it" } else { "" }
                     );
@@ -287,6 +296,10 @@ impl Kiosk {
                 }
             },
         };
+        Self::report(stack, uid, verdict).await;
+    }
+
+    async fn report(stack: Stack<'static>, uid: &str, verdict: Result<u8, &str>) {
         if let Err(e) = scry_client::post_inscribed(stack, uid, verdict).await {
             println!("[SCRY] inscribe report failed: {e}");
         }

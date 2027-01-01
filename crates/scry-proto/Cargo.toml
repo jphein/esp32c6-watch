@@ -7,3 +7,6 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 heapless = "0.9"
+# Signed calls (src/sign.rs). Same sha2 as the firmware and ota-proto; hmac 0.13 is the release on its digest 0.11.
+hmac = { version = "0.13", default-features = false }
+sha2 = { version = "0.11", default-features = false }
