@@ -317,6 +317,13 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
     fail "config [env] change is not rebuilt"
     grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
   fi
+  note "scry station mode rows (tools/test-scry-mode.sh)"
+  if audit=$(tools/test-scry-mode.sh 2>&1); then
+    pass "build-s3.sh names the station's mode: $(grep -c '^ok' <<<"$audit") rows"
+  else
+    fail "scry-mode rows"
+    grep '^FAIL' <<<"$audit" | head -8 | sed 's/^/        /'
+  fi
   note "LAN audit rows (tools/test-lan-addr-audit.sh)"
   if audit=$(tools/test-lan-addr-audit.sh 2>&1); then
     pass "lan-addr-audit: $(grep -c '^ok' <<<"$audit") rows"

@@ -251,3 +251,10 @@ fn the_key_picks_the_mode_and_a_bad_one_never_falls_back() {
         assert!(std::panic::catch_unwind(|| auth_from_env(Some(bad), Some("tok"))).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn the_mode_mark_is_what_build_s3_reads() {
+    assert_eq!(Auth::Sign(KEY).mark(), "SCRYAUTH:signed|");
+    assert_eq!(Auth::Token("tok").mark(), "SCRYAUTH:clear-token|");
+    assert_eq!(Auth::Token("").mark(), "SCRYAUTH:no-key|");
+}

@@ -70,3 +70,15 @@ rsync -az "$BH:remotebuild/esp32c6-watch/target/$TRIPLE/release/esp32c6-watch" \
     "target/$TRIPLE/release/esp32c6-watch" >&2
 echo "fetched target/$TRIPLE/release/esp32c6-watch" >&2
 grep -a -o 'WSIGIL:[^|]*|[^|]*|v[0-9][0-9.]*' "target/$TRIPLE/release/esp32c6-watch" | head -1
+
+# A station build: say how it proves itself, read from the image, not from the settings. A legacy image sends its key
+# over the network in clear, and nothing else would show that before it is flashed.
+case "$*" in *scry*)
+    MARK=$(grep -a -o 'SCRYAUTH:[a-z-]*|' "target/$TRIPLE/release/esp32c6-watch" | sort -u || true)
+    case "$MARK" in
+        'SCRYAUTH:signed|') echo "scry station: signs every call, no key is sent" ;;
+        'SCRYAUTH:clear-token|') echo "WARNING: scry station: LEGACY image, it sends SCRY_TOKEN over the network in clear (set SCRY_SIGN_KEY in .cargo/config.toml [env])" >&2 ;;
+        'SCRYAUTH:no-key|') echo "WARNING: scry station: no key in this image, the glass will refuse it (set SCRY_SIGN_KEY in .cargo/config.toml [env])" >&2 ;;
+        *) echo "build-s3.sh: cannot tell from the image how this scry station proves itself; do not flash it" >&2; exit 3 ;;
+    esac ;;
+esac

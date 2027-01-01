@@ -41,6 +41,9 @@ pub const HOST: &str = match option_env!("SCRY_HOST") {
 const AUTH: Auth<'static> =
     sign::auth_from_env(option_env!("SCRY_SIGN_KEY"), option_env!("SCRY_TOKEN"));
 
+/// Which of them this image is, for the boot log and `tools/build-s3.sh`.
+pub const AUTH_MARK: &str = AUTH.mark();
+
 /// The newest number the glass handed out. Taken, not copied: each signs one call.
 static NEXT_NUMBER: Mutex<CriticalSectionRawMutex, RefCell<Option<Nonce>>> =
     Mutex::new(RefCell::new(None));
