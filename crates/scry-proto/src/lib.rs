@@ -14,6 +14,8 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod sign;
+
 /// Longest host name accepted from `/tap` (server names are short).
 pub const HOST_CAP: usize = 24;
 
@@ -103,7 +105,11 @@ pub fn parse_tap_inscribe(body: &str) -> Option<heapless::String<URL_CAP>> {
     let rest = body[at + 10..].trim_start_matches([':', ' ']);
     let r = rest.strip_prefix('"')?;
     let end = r.find('"')?;
-    let url = &r[..end];
+    usable_url(&r[..end])
+}
+
+/// An address the station is willing to write: http(s), no backslash, at most [`URL_CAP`] bytes.
+pub(crate) fn usable_url(url: &str) -> Option<heapless::String<URL_CAP>> {
     if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains('\\') {
         return None;
     }

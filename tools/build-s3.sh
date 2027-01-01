@@ -31,6 +31,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TRIPLE=xtensa-esp32s3-none-elf
+# The station's signing key is not forwarded like SCRY_TOKEN below: it would sit on two command lines. It belongs in
+# the gitignored .cargo/config.toml [env], which is copied. Refused here, or the image would silently send the old token.
+if [ -n "${SCRY_SIGN_KEY:-}" ]; then
+    echo "build-s3.sh: SCRY_SIGN_KEY is set in the environment; put it in .cargo/config.toml [env] and unset it" >&2
+    exit 2
+fi
 . tools/hosts-env.sh
 BH="${BUILD_HOST:?set BUILD_HOST (tools/hosts.example.env)}"
 

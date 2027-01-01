@@ -108,7 +108,7 @@ reboots into the new build).
   e.g. `cd /home/jp/watch-ota && python3 -m http.server 8000`.
 - **An image is a credential-bearing artifact (#114).** Every value the build reads
   with `option_env!` is compiled in as a plain string: `WIFI_SSID`/`WIFI_PASS` (one
-  network, `src/main.rs`), `MQTT_USER`/`MQTT_PASS`, `SCRY_TOKEN`, `OTA_URL`. Anyone
+  network, `src/main.rs`), `MQTT_USER`/`MQTT_PASS`, `SCRY_SIGN_KEY` (or `SCRY_TOKEN`), `OTA_URL`. Anyone
   who gets `watch.bin` gets those. So:
   - set exactly ONE network in the build tree's `[env]`; the firmware reads no other,
     and further networks belong in the on-glass config record (Settings → WiFi or
