@@ -13,7 +13,7 @@ cp tools/build-s3.sh tools/hosts-env.sh "$work/r/tools/" || exit 2
 # ssh: answers the compiler's version, and keeps every other command (the build) for the rows to read
 cat >"$work/bin/ssh" <<'EOF'
 #!/bin/sh
-case "$*" in *--version*) [ -n "$RUSTC_SAYS" ] && echo "$RUSTC_SAYS"; exit "${RUSTC_RC:-0}" ;; esac
+case "$*" in *"rustc +esp --version"*) [ -n "$RUSTC_SAYS" ] && echo "$RUSTC_SAYS"; exit "${RUSTC_RC:-0}" ;; esac
 echo "$*" >>"$BUILT"
 EOF
 # rsync: the last argument is where the image goes when it is a fetch
