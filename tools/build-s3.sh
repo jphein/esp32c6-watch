@@ -53,11 +53,11 @@ fi
 BH="${BUILD_HOST:?set BUILD_HOST (tools/hosts.example.env)}"
 
 # Before anything is copied: see 5. above. A version that cannot be read is refused too.
-NEWEST_ESP=1.98.0
+NEWEST_ESP=1.98.0.0
 ESP_SAYS=$(ssh "$BH" "export PATH=\$HOME/.cargo/bin:\$PATH && rustc +esp --version") || ESP_SAYS=
-ESP_VER=$(sed -n 's/^rustc .*(\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)\.[0-9][0-9]*)$/\1/p' <<<"$ESP_SAYS")
+ESP_VER=$(sed -n 's/^rustc .*(\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\))$/\1/p' <<<"$ESP_SAYS")
 if [ -z "$ESP_VER" ] || [ "$(printf '%s\n' "$ESP_VER" "$NEWEST_ESP" | sort -V | tail -1)" != "$NEWEST_ESP" ]; then
-    echo "build-s3.sh: the esp toolchain on the build host is '${ESP_SAYS:-not readable}'; this firmware needs $NEWEST_ESP or older (espup install --toolchain-version $NEWEST_ESP.0), newer ones build wrong code without a message" >&2
+    echo "build-s3.sh: the esp toolchain on the build host is '${ESP_SAYS:-not readable}'; this firmware needs $NEWEST_ESP or older (espup install --toolchain-version $NEWEST_ESP), newer ones build wrong code without a message" >&2
     exit 4
 fi
 
@@ -96,6 +96,24 @@ if [ -z "$SIGIL" ]; then
     exit 3
 fi
 echo "$SIGIL"
+
+# The stack gap, measured as the boot check in src/main.rs does, against the floor it has for this board (every board
+# but the C6). Under it the image panics at boot, where only a serial line would show it.
+NM=$(command -v llvm-nm || command -v nm || true)
+GAP=$("${NM:-false}" "target/$TRIPLE/release/esp32c6-watch" 2>/dev/null \
+    | awk '$3 == "_stack_start" {s = $1} $3 == "_stack_end" {e = $1} END {print s, e}') || GAP=
+FLOOR=$(grep -A1 'cfg(not(feature = "board-waveshare-c6"))' src/main.rs \
+    | sed -n 's/^ *const STACK_FLOOR: usize = \([0-9][0-9]*\) \* 1024;.*/\1/p') || FLOOR=
+if ! [[ "$GAP" =~ ^([0-9a-f]+)\ ([0-9a-f]+)$ && "$FLOOR" =~ ^[0-9]+$ ]]; then
+    echo "build-s3.sh: cannot measure the stack gap of this image (nm, its stack symbols, or STACK_FLOOR in src/main.rs); do not flash it" >&2
+    exit 5
+fi
+GAP=$((0x${GAP% *} - 0x${GAP#* })); FLOOR=$((FLOOR * 1024))
+if [ "$GAP" -lt "$FLOOR" ]; then
+    echo "build-s3.sh: stack gap $GAP B is under the $FLOOR B floor: this image panics at boot; do not flash it. Trim the main heap_allocator! or static RAM, never the floor" >&2
+    exit 5
+fi
+echo "stack gap $GAP B, $((GAP - FLOOR)) B over the $FLOOR B floor"
 
 # A station build: say how it proves itself, read from the image, not from the settings. A legacy image sends its key
 # over the network in clear, and nothing else would show that before it is flashed. The mark alone makes an image a
